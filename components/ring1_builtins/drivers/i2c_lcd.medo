@@ -1,0 +1,13 @@
+a7a 16x2 I2C LCD
+
+tool init input is [addr, sda, scl] {
+    out [0]
+}
+
+tool write input is [line, text] {
+    out [0]
+}
+
+tool clear input is [] {
+    out [0]
+}

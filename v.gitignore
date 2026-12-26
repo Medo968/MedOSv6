@@ -1,0 +1,27 @@
+# Build outputs
+build/
+*.bin
+*.elf
+*.map
+*.o
+*.a
+
+# ESP‑IDF generated
+sdkconfig
+sdkconfig.old
+dependencies.lock
+
+# IDE settings
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log
+build/log/
+
+# Personal files
+*.key
+*.pem
+*.crt

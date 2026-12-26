@@ -1,0 +1,41 @@
+a7a L298N Motor Driver
+
+tool init input is [in1, in2, in3, in4, ena, enb] {
+    pin_mode(in1, "out")
+    pin_mode(in2, "out")
+    pin_mode(in3, "out")
+    pin_mode(in4, "out")
+    pin_mode(ena, "out")
+    pin_mode(enb, "out")
+    out [0]
+}
+
+tool forward input is [speed] {
+    pin_write(in1, 1)
+    pin_write(in2, 0)
+    pin_write(in3, 1)
+    pin_write(in4, 0)
+    pwm(ena, speed)
+    pwm(enb, speed)
+    out [0]
+}
+
+tool backward input is [speed] {
+    pin_write(in1, 0)
+    pin_write(in2, 1)
+    pin_write(in3, 0)
+    pin_write(in4, 1)
+    pwm(ena, speed)
+    pwm(enb, speed)
+    out [0]
+}
+
+tool stop input is [] {
+    pin_write(in1, 0)
+    pin_write(in2, 0)
+    pin_write(in3, 0)
+    pin_write(in4, 0)
+    pwm(ena, 0)
+    pwm(enb, 0)
+    out [0]
+}

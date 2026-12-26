@@ -1,0 +1,41 @@
+a7a ESP32 builtins
+
+tool pin_mode input is [pin, mode] {
+    syscall(1, pin, mode)
+    out [0]
+}
+
+tool pin_write input is [pin, value] {
+    syscall(2, pin, value)
+    out [0]
+}
+
+tool pin_read input is [pin] {
+    val is syscall(3, pin, 0)
+    out [val]
+}
+
+tool pwm input is [ch, duty] {
+    syscall(4, ch, duty)
+    out [0]
+}
+
+tool wait input is [ms] {
+    syscall(9, ms, 0)
+    out [0]
+}
+
+tool millis input is [] {
+    t is syscall(10, 0, 0)
+    out [t]
+}
+
+tool uart_read input is [port, timeout] {
+    data is syscall(15, port, timeout)
+    out [data]
+}
+
+tool uart_write input is [port, data] {
+    n is syscall(8, port, data)
+    out [n]
+}
