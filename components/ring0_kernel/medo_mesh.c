@@ -17,6 +17,7 @@
 #include "kernel.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #ifdef ESP_PLATFORM
 #include "esp_now.h"
@@ -355,6 +356,54 @@ int medo_mesh_handle_packet(const medo_mesh_pkt_t *pkt, const uint8_t *src_mac) 
             kv_store_local(ev_key, pkt->val);
             break;
         }
+        case MESH_MSG_STATS: {
+            char sk[MEDO_MESH_KEY_LEN];
+            snprintf(sk, sizeof(sk), "kb_%u", (unsigned)pkt->src_id);
+            kv_store_local(sk, pkt->val);
+            break;
+        }
+        case MESH_MSG_RAM_ALLOC: {
+            uint32_t bytes = (uint32_t)strtoul(pkt->val, NULL, 10);
+            medo_mesh_ram_alloc(s_node_id, pkt->key, bytes);
+            break;
+        }
+        case MESH_MSG_RAM_WRITE:
+            medo_mesh_ram_write(s_node_id, pkt->key, pkt->val);
+            break;
+        case MESH_MSG_RAM_READ: {
+            for (int i = 0; i < MEDO_MESH_MAX_RAM_SLOTS; i++) {
+                if (s_ram_slots[i].used && strcmp(s_ram_slots[i].slot, pkt->key) == 0 && s_ram_slots[i].buf) {
+                    medo_mesh_pkt_t reply;
+                    init_packet(&reply, MESH_MSG_VAR_SET, pkt->src_id, pkt->key, s_ram_slots[i].buf);
+                    send_raw_packet(&reply);
+                    break;
+                }
+            }
+            break;
+        }
+        case MESH_MSG_RAM_FREE:
+            medo_mesh_ram_free(s_node_id, pkt->key);
+            break;
+        case MESH_MSG_JOB_SUBMIT: {
+            /* Dispatch to registered compute function if present; otherwise store job & reply ack */
+            char res[MEDO_MESH_VAL_LEN] = "queued";
+            for (int i = 0; i < MEDO_MESH_MAX_FUNCS; i++) {
+                if (s_funcs[i].used && strcmp(s_funcs[i].name, pkt->key) == 0 && s_funcs[i].cb) {
+                    s_funcs[i].cb(pkt->val, res, sizeof(res));
+                    break;
+                }
+            }
+            char rk[MEDO_MESH_KEY_LEN];
+            snprintf(rk, sizeof(rk), "job_%s", pkt->key);
+            kv_store_local(rk, res);
+            medo_mesh_pkt_t reply;
+            init_packet(&reply, MESH_MSG_JOB_RESULT, pkt->src_id, rk, res);
+            send_raw_packet(&reply);
+            break;
+        }
+        case MESH_MSG_JOB_RESULT:
+            kv_store_local(pkt->key, pkt->val);
+            break;
         default:
             break;
     }
@@ -374,4 +423,123 @@ int medo_mesh_poll_uart(void) {
     }
 #endif
     return 0;
+}
+
+/* ── Remote RAM slots & distributed CPU offload (zero static cost when unused) ── */
+typedef struct {
+    bool     used;
+    char     slot[MEDO_MESH_KEY_LEN];
+    uint32_t size;
+    char    *buf;
+} mesh_ram_slot_t;
+
+static mesh_ram_slot_t s_ram_slots[MEDO_MESH_MAX_RAM_SLOTS];
+
+int medo_mesh_send_stats(uint8_t dst_id) {
+    char val[MEDO_MESH_VAL_LEN];
+#ifdef ESP_PLATFORM
+    uint32_t free_kb = (uint32_t)(esp_get_free_heap_size() / 1024u);
+#else
+    uint32_t free_kb = 190u;
+#endif
+    snprintf(val, sizeof(val), "%lu", (unsigned long)free_kb);
+    medo_mesh_pkt_t pkt;
+    init_packet(&pkt, MESH_MSG_STATS, dst_id, "free_kb", val);
+    return send_raw_packet(&pkt);
+}
+
+uint8_t medo_mesh_pick_best_worker(void) {
+    uint8_t best_id = 0;
+    int32_t best_kb = -1;
+    for (int i = 0; i < MEDO_MESH_MAX_PEERS; i++) {
+        if (!s_peers[i].active) continue;
+        /* Prefer workers over system_ruler; fall back to any peer with highest free_kb */
+        char key[MEDO_MESH_KEY_LEN], v[16] = "0";
+        snprintf(key, sizeof(key), "kb_%u", (unsigned)s_peers[i].node_id);
+        medo_mesh_get_var(key, v, sizeof(v));
+        int32_t kb = (int32_t)strtol(v, NULL, 10);
+        if (s_peers[i].role == MESH_ROLE_WORKER) kb += 10000;
+        if (kb > best_kb) {
+            best_kb = kb;
+            best_id = s_peers[i].node_id;
+        }
+    }
+    return best_id;
+}
+
+int medo_mesh_ram_alloc(uint8_t dst_id, const char *slot, uint32_t bytes) {
+    if (!slot || !slot[0]) return -1;
+    if (bytes > MEDO_MESH_MAX_RAM_BYTES) bytes = MEDO_MESH_MAX_RAM_BYTES;
+    if (dst_id == s_node_id) {
+        for (int i = 0; i < MEDO_MESH_MAX_RAM_SLOTS; i++) {
+            if (!s_ram_slots[i].used || strcmp(s_ram_slots[i].slot, slot) == 0) {
+                if (s_ram_slots[i].buf) free(s_ram_slots[i].buf);
+                s_ram_slots[i].buf = (char *)calloc(1, bytes + 1u);
+                if (!s_ram_slots[i].buf) return -1;
+                s_ram_slots[i].used = true;
+                s_ram_slots[i].size = bytes;
+                strncpy(s_ram_slots[i].slot, slot, MEDO_MESH_KEY_LEN - 1);
+                s_ram_slots[i].slot[MEDO_MESH_KEY_LEN - 1] = '\0';
+                return 0;
+            }
+        }
+        return -1;
+    }
+    char sz_str[24];
+    snprintf(sz_str, sizeof(sz_str), "%lu", (unsigned long)bytes);
+    medo_mesh_pkt_t pkt;
+    init_packet(&pkt, MESH_MSG_RAM_ALLOC, dst_id, slot, sz_str);
+    return send_raw_packet(&pkt);
+}
+
+int medo_mesh_ram_write(uint8_t dst_id, const char *slot, const char *data) {
+    if (!slot || !data) return -1;
+    if (dst_id == s_node_id) {
+        for (int i = 0; i < MEDO_MESH_MAX_RAM_SLOTS; i++) {
+            if (s_ram_slots[i].used && strcmp(s_ram_slots[i].slot, slot) == 0 && s_ram_slots[i].buf) {
+                strncpy(s_ram_slots[i].buf, data, s_ram_slots[i].size);
+                s_ram_slots[i].buf[s_ram_slots[i].size] = '\0';
+                return 0;
+            }
+        }
+        return -1;
+    }
+    medo_mesh_pkt_t pkt;
+    init_packet(&pkt, MESH_MSG_RAM_WRITE, dst_id, slot, data);
+    return send_raw_packet(&pkt);
+}
+
+int medo_mesh_ram_read(uint8_t dst_id, const char *slot) {
+    if (!slot) return -1;
+    medo_mesh_pkt_t pkt;
+    init_packet(&pkt, MESH_MSG_RAM_READ, dst_id, slot, "");
+    return send_raw_packet(&pkt);
+}
+
+int medo_mesh_ram_free(uint8_t dst_id, const char *slot) {
+    if (!slot) return -1;
+    if (dst_id == s_node_id) {
+        for (int i = 0; i < MEDO_MESH_MAX_RAM_SLOTS; i++) {
+            if (s_ram_slots[i].used && strcmp(s_ram_slots[i].slot, slot) == 0) {
+                if (s_ram_slots[i].buf) free(s_ram_slots[i].buf);
+                memset(&s_ram_slots[i], 0, sizeof(s_ram_slots[i]));
+                return 0;
+            }
+        }
+        return -1;
+    }
+    medo_mesh_pkt_t pkt;
+    init_packet(&pkt, MESH_MSG_RAM_FREE, dst_id, slot, "");
+    return send_raw_packet(&pkt);
+}
+
+int medo_mesh_job_submit(uint8_t dst_id, const char *op, const char *payload) {
+    if (!op || !op[0]) return -1;
+    if (dst_id == 0) {
+        dst_id = medo_mesh_pick_best_worker();
+        if (dst_id == 0) dst_id = MEDO_MESH_BROADCAST;
+    }
+    medo_mesh_pkt_t pkt;
+    init_packet(&pkt, MESH_MSG_JOB_SUBMIT, dst_id, op, payload ? payload : "");
+    return send_raw_packet(&pkt);
 }

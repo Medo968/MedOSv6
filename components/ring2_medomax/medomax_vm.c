@@ -86,6 +86,8 @@ typedef enum {
     BI_LAST_ERROR, BI_CLEAR_ERROR, BI_THROW_ERR, BI_IS_ERROR,
     BI_MESH_INIT, BI_MESH_MODE, BI_MESH_SET, BI_MESH_GET,
     BI_MESH_CALL, BI_MESH_TRIGGER, BI_MESH_PEERS, BI_MESH_NODE_ID,
+    BI_MESH_RAM_ALLOC, BI_MESH_RAM_WRITE, BI_MESH_RAM_READ, BI_MESH_RAM_FREE,
+    BI_MESH_JOB, BI_MESH_BEST_WORKER,
 } mmx_builtin_t;
 
 typedef struct {
@@ -216,8 +218,14 @@ static mmx_builtin_t lookup_builtin(const char *name) {
     if (strcmp(name, "mesh_get") == 0)    return BI_MESH_GET;
     if (strcmp(name, "mesh_call") == 0)   return BI_MESH_CALL;
     if (strcmp(name, "mesh_trigger") == 0) return BI_MESH_TRIGGER;
-    if (strcmp(name, "mesh_peers") == 0)  return BI_MESH_PEERS;
-    if (strcmp(name, "mesh_node_id") == 0) return BI_MESH_NODE_ID;
+    if (strcmp(name, "mesh_peers") == 0)       return BI_MESH_PEERS;
+    if (strcmp(name, "mesh_node_id") == 0)     return BI_MESH_NODE_ID;
+    if (strcmp(name, "mesh_ram_alloc") == 0)   return BI_MESH_RAM_ALLOC;
+    if (strcmp(name, "mesh_ram_write") == 0)   return BI_MESH_RAM_WRITE;
+    if (strcmp(name, "mesh_ram_read") == 0)    return BI_MESH_RAM_READ;
+    if (strcmp(name, "mesh_ram_free") == 0)    return BI_MESH_RAM_FREE;
+    if (strcmp(name, "mesh_job") == 0)         return BI_MESH_JOB;
+    if (strcmp(name, "mesh_best_worker") == 0) return BI_MESH_BEST_WORKER;
     return BI_NONE;
 }
 
@@ -654,8 +662,9 @@ static medomax_value_t exec_builtin(mmx_builtin_t bi, medomax_value_t *args, int
         case BI_IS_ERROR: return medomax_val_bool(medo_err_has() != 0);
         case BI_MESH_INIT: {
             if (argc < 2) return medomax_val_int(-1);
-            char rs[16]; medomax_val_to_string(args[0], rs, sizeof(rs));
-            medo_mesh_role_t role = (strcmp(rs, "ruler") == 0) ? MESH_ROLE_RULER :
+            char rs[20]; medomax_val_to_string(args[0], rs, sizeof(rs));
+            medo_mesh_role_t role = (strcmp(rs, "sys_ruler") == 0) ? MESH_ROLE_SYSTEM_RULER :
+                                    (strcmp(rs, "ruler") == 0) ? MESH_ROLE_RULER :
                                     (strcmp(rs, "worker") == 0) ? MESH_ROLE_WORKER : MESH_ROLE_PEER;
             return medomax_val_int(medo_mesh_init(role, (uint8_t)medomax_val_as_int(args[1])));
         }
@@ -693,6 +702,34 @@ static medomax_value_t exec_builtin(mmx_builtin_t bi, medomax_value_t *args, int
         }
         case BI_MESH_PEERS: return medomax_val_int(medo_mesh_peer_count());
         case BI_MESH_NODE_ID: return medomax_val_int(medo_mesh_get_node_id());
+        case BI_MESH_RAM_ALLOC: {
+            if (argc < 3) return medomax_val_int(-1);
+            char slot[MEDO_MESH_KEY_LEN]; medomax_val_to_string(args[1], slot, sizeof(slot));
+            return medomax_val_int(medo_mesh_ram_alloc((uint8_t)medomax_val_as_int(args[0]), slot, (uint32_t)medomax_val_as_int(args[2])));
+        }
+        case BI_MESH_RAM_WRITE: {
+            if (argc < 3) return medomax_val_int(-1);
+            char slot[MEDO_MESH_KEY_LEN], data[MEDO_MESH_VAL_LEN];
+            medomax_val_to_string(args[1], slot, sizeof(slot)); medomax_val_to_string(args[2], data, sizeof(data));
+            return medomax_val_int(medo_mesh_ram_write((uint8_t)medomax_val_as_int(args[0]), slot, data));
+        }
+        case BI_MESH_RAM_READ: {
+            if (argc < 2) return medomax_val_int(-1);
+            char slot[MEDO_MESH_KEY_LEN]; medomax_val_to_string(args[1], slot, sizeof(slot));
+            return medomax_val_int(medo_mesh_ram_read((uint8_t)medomax_val_as_int(args[0]), slot));
+        }
+        case BI_MESH_RAM_FREE: {
+            if (argc < 2) return medomax_val_int(-1);
+            char slot[MEDO_MESH_KEY_LEN]; medomax_val_to_string(args[1], slot, sizeof(slot));
+            return medomax_val_int(medo_mesh_ram_free((uint8_t)medomax_val_as_int(args[0]), slot));
+        }
+        case BI_MESH_JOB: {
+            if (argc < 2) return medomax_val_int(-1);
+            char op[MEDO_MESH_KEY_LEN], pl[MEDO_MESH_VAL_LEN] = "";
+            medomax_val_to_string(args[1], op, sizeof(op)); if (argc >= 3) medomax_val_to_string(args[2], pl, sizeof(pl));
+            return medomax_val_int(medo_mesh_job_submit((uint8_t)medomax_val_as_int(args[0]), op, pl));
+        }
+        case BI_MESH_BEST_WORKER: return medomax_val_int(medo_mesh_pick_best_worker());
         default:
             return medomax_val_null();
     }

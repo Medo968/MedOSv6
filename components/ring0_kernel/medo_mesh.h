@@ -22,9 +22,10 @@ extern "C" {
 #define MEDO_MESH_VAL_LEN     64
 
 typedef enum {
-    MESH_ROLE_PEER   = 0,  /* All ESP32s equal: cooperative sharing */
-    MESH_ROLE_RULER  = 1,  /* Single coordinator node */
-    MESH_ROLE_WORKER = 2,  /* Managed node reporting to ruler */
+    MESH_ROLE_PEER         = 0,  /* All ESP32s equal: cooperative sharing */
+    MESH_ROLE_RULER        = 1,  /* Coordinator node (can also run jobs) */
+    MESH_ROLE_WORKER       = 2,  /* Dedicated job worker (minimal OS overhead) */
+    MESH_ROLE_SYSTEM_RULER = 3,  /* Dedicated system/Web IDE/sensor ruler */
 } medo_mesh_role_t;
 
 typedef enum {
@@ -34,14 +35,26 @@ typedef enum {
 } medo_mesh_transport_t;
 
 typedef enum {
-    MESH_MSG_PING      = 1,
-    MESH_MSG_PONG      = 2,
-    MESH_MSG_VAR_SET   = 3,
-    MESH_MSG_VAR_GET   = 4,
-    MESH_MSG_FUNC_CALL = 5,
-    MESH_MSG_FUNC_RET  = 6,
-    MESH_MSG_TRIGGER   = 7,
+    MESH_MSG_PING       = 1,
+    MESH_MSG_PONG       = 2,
+    MESH_MSG_VAR_SET    = 3,
+    MESH_MSG_VAR_GET    = 4,
+    MESH_MSG_FUNC_CALL  = 5,
+    MESH_MSG_FUNC_RET   = 6,
+    MESH_MSG_TRIGGER    = 7,
+    /* Remote RAM slots (worker heap paging for tensors/frames/buffers) */
+    MESH_MSG_RAM_ALLOC  = 8,
+    MESH_MSG_RAM_WRITE  = 9,
+    MESH_MSG_RAM_READ   = 10,
+    MESH_MSG_RAM_FREE   = 11,
+    /* Distributed CPU offload & least-loaded scheduling */
+    MESH_MSG_JOB_SUBMIT = 12,
+    MESH_MSG_JOB_RESULT = 13,
+    MESH_MSG_STATS      = 14,
 } medo_mesh_msg_type_t;
+
+#define MEDO_MESH_MAX_RAM_SLOTS 4
+#define MEDO_MESH_MAX_RAM_BYTES (16u * 1024u)
 
 /* Compact fixed wire packet (~92 bytes — fits easily inside 250-byte ESP-NOW limit) */
 typedef struct __attribute__((packed)) {
@@ -85,6 +98,17 @@ int      medo_mesh_call_func(uint8_t dst_id, const char *name, const char *arg);
 /* Cross-ESP event triggers */
 int      medo_mesh_register_trigger(const char *event, medo_mesh_trigger_cb_t cb);
 int      medo_mesh_trigger(uint8_t dst_id, const char *event, const char *payload);
+
+/* Remote RAM sharing (store/fetch buffers in another ESP32's free heap) */
+int      medo_mesh_ram_alloc(uint8_t dst_id, const char *slot, uint32_t bytes);
+int      medo_mesh_ram_write(uint8_t dst_id, const char *slot, const char *data);
+int      medo_mesh_ram_read(uint8_t dst_id, const char *slot);
+int      medo_mesh_ram_free(uint8_t dst_id, const char *slot);
+
+/* Distributed CPU offload & least-loaded worker scheduling */
+int      medo_mesh_send_stats(uint8_t dst_id);
+uint8_t  medo_mesh_pick_best_worker(void);
+int      medo_mesh_job_submit(uint8_t dst_id, const char *op, const char *payload);
 
 #ifdef __cplusplus
 }

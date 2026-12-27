@@ -451,8 +451,9 @@ static medo_value_t builtin_is_error(medo_value_t *a, int n, medo_arena_t *ar) {
 }
 static medo_value_t builtin_mesh_init(medo_value_t *a, int n, medo_arena_t *ar) {
     (void)ar; if (n < 2) return medo_val_int(-1);
-    char rs[16]; medo_val_to_string(a[0], rs, sizeof(rs));
-    medo_mesh_role_t role = (strcmp(rs, "ruler") == 0) ? MESH_ROLE_RULER :
+    char rs[20]; medo_val_to_string(a[0], rs, sizeof(rs));
+    medo_mesh_role_t role = (strcmp(rs, "sys_ruler") == 0) ? MESH_ROLE_SYSTEM_RULER :
+                            (strcmp(rs, "ruler") == 0) ? MESH_ROLE_RULER :
                             (strcmp(rs, "worker") == 0) ? MESH_ROLE_WORKER : MESH_ROLE_PEER;
     return medo_val_int(medo_mesh_init(role, (uint8_t)medo_val_as_int(a[1])));
 }
@@ -493,6 +494,36 @@ static medo_value_t builtin_mesh_peers(medo_value_t *a, int n, medo_arena_t *ar)
 }
 static medo_value_t builtin_mesh_node_id(medo_value_t *a, int n, medo_arena_t *ar) {
     (void)a; (void)n; (void)ar; return medo_val_int(medo_mesh_get_node_id());
+}
+static medo_value_t builtin_mesh_ram_alloc(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 3) return medo_val_int(-1);
+    char slot[MEDO_MESH_KEY_LEN]; medo_val_to_string(a[1], slot, sizeof(slot));
+    return medo_val_int(medo_mesh_ram_alloc((uint8_t)medo_val_as_int(a[0]), slot, (uint32_t)medo_val_as_int(a[2])));
+}
+static medo_value_t builtin_mesh_ram_write(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 3) return medo_val_int(-1);
+    char slot[MEDO_MESH_KEY_LEN], data[MEDO_MESH_VAL_LEN];
+    medo_val_to_string(a[1], slot, sizeof(slot)); medo_val_to_string(a[2], data, sizeof(data));
+    return medo_val_int(medo_mesh_ram_write((uint8_t)medo_val_as_int(a[0]), slot, data));
+}
+static medo_value_t builtin_mesh_ram_read(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 2) return medo_val_int(-1);
+    char slot[MEDO_MESH_KEY_LEN]; medo_val_to_string(a[1], slot, sizeof(slot));
+    return medo_val_int(medo_mesh_ram_read((uint8_t)medo_val_as_int(a[0]), slot));
+}
+static medo_value_t builtin_mesh_ram_free(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 2) return medo_val_int(-1);
+    char slot[MEDO_MESH_KEY_LEN]; medo_val_to_string(a[1], slot, sizeof(slot));
+    return medo_val_int(medo_mesh_ram_free((uint8_t)medo_val_as_int(a[0]), slot));
+}
+static medo_value_t builtin_mesh_job(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 2) return medo_val_int(-1);
+    char op[MEDO_MESH_KEY_LEN], pl[MEDO_MESH_VAL_LEN] = "";
+    medo_val_to_string(a[1], op, sizeof(op)); if (n >= 3) medo_val_to_string(a[2], pl, sizeof(pl));
+    return medo_val_int(medo_mesh_job_submit((uint8_t)medo_val_as_int(a[0]), op, pl));
+}
+static medo_value_t builtin_mesh_best_worker(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)a; (void)n; (void)ar; return medo_val_int(medo_mesh_pick_best_worker());
 }
 
 typedef struct {
@@ -568,8 +599,14 @@ static const builtin_entry builtins[] = {
     {"mesh_get",       builtin_mesh_get},
     {"mesh_call",      builtin_mesh_call},
     {"mesh_trigger",   builtin_mesh_trigger},
-    {"mesh_peers",     builtin_mesh_peers},
-    {"mesh_node_id",   builtin_mesh_node_id},
+    {"mesh_peers",       builtin_mesh_peers},
+    {"mesh_node_id",     builtin_mesh_node_id},
+    {"mesh_ram_alloc",   builtin_mesh_ram_alloc},
+    {"mesh_ram_write",   builtin_mesh_ram_write},
+    {"mesh_ram_read",    builtin_mesh_ram_read},
+    {"mesh_ram_free",    builtin_mesh_ram_free},
+    {"mesh_job",         builtin_mesh_job},
+    {"mesh_best_worker", builtin_mesh_best_worker},
     {NULL, NULL}
 };
 
