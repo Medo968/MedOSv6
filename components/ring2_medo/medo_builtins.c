@@ -1,5 +1,6 @@
 #include "medo_builtins.h"
 #include "medo_stdlib.h"
+#include "medo_mesh.h"
 #include "kernel.h"
 #include "driver/gpio.h"
 #include <string.h>
@@ -448,6 +449,51 @@ static medo_value_t builtin_throw_err(medo_value_t *a, int n, medo_arena_t *ar) 
 static medo_value_t builtin_is_error(medo_value_t *a, int n, medo_arena_t *ar) {
     (void)a; (void)n; (void)ar; return medo_val_bool(medo_err_has() != 0);
 }
+static medo_value_t builtin_mesh_init(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 2) return medo_val_int(-1);
+    char rs[16]; medo_val_to_string(a[0], rs, sizeof(rs));
+    medo_mesh_role_t role = (strcmp(rs, "ruler") == 0) ? MESH_ROLE_RULER :
+                            (strcmp(rs, "worker") == 0) ? MESH_ROLE_WORKER : MESH_ROLE_PEER;
+    return medo_val_int(medo_mesh_init(role, (uint8_t)medo_val_as_int(a[1])));
+}
+static medo_value_t builtin_mesh_mode(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 1) return medo_val_int(-1);
+    char ms[16]; medo_val_to_string(a[0], ms, sizeof(ms));
+    medo_mesh_transport_t t = (strcmp(ms, "espnow") == 0) ? MESH_TRANSPORT_ESPNOW :
+                              (strcmp(ms, "uart") == 0) ? MESH_TRANSPORT_UART : MESH_TRANSPORT_BOTH;
+    return medo_val_int(medo_mesh_set_transport(t));
+}
+static medo_value_t builtin_mesh_set(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 2) return medo_val_int(-1);
+    char k[MEDO_MESH_KEY_LEN], v[MEDO_MESH_VAL_LEN];
+    medo_val_to_string(a[0], k, sizeof(k)); medo_val_to_string(a[1], v, sizeof(v));
+    uint8_t dst = (n >= 3) ? (uint8_t)medo_val_as_int(a[2]) : MEDO_MESH_BROADCAST;
+    return medo_val_int(medo_mesh_set_var(k, v, dst));
+}
+static medo_value_t builtin_mesh_get(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 1) return medo_val_string(ar, "", 0);
+    char k[MEDO_MESH_KEY_LEN], v[MEDO_MESH_VAL_LEN] = "";
+    medo_val_to_string(a[0], k, sizeof(k)); medo_mesh_get_var(k, v, sizeof(v));
+    return medo_val_string(ar, v, strlen(v));
+}
+static medo_value_t builtin_mesh_call(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 2) return medo_val_int(-1);
+    char fn[MEDO_MESH_KEY_LEN], arg[MEDO_MESH_VAL_LEN] = "";
+    medo_val_to_string(a[1], fn, sizeof(fn)); if (n >= 3) medo_val_to_string(a[2], arg, sizeof(arg));
+    return medo_val_int(medo_mesh_call_func((uint8_t)medo_val_as_int(a[0]), fn, arg));
+}
+static medo_value_t builtin_mesh_trigger(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 2) return medo_val_int(-1);
+    char ev[MEDO_MESH_KEY_LEN], pl[MEDO_MESH_VAL_LEN] = "";
+    medo_val_to_string(a[1], ev, sizeof(ev)); if (n >= 3) medo_val_to_string(a[2], pl, sizeof(pl));
+    return medo_val_int(medo_mesh_trigger((uint8_t)medo_val_as_int(a[0]), ev, pl));
+}
+static medo_value_t builtin_mesh_peers(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)a; (void)n; (void)ar; return medo_val_int(medo_mesh_peer_count());
+}
+static medo_value_t builtin_mesh_node_id(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)a; (void)n; (void)ar; return medo_val_int(medo_mesh_get_node_id());
+}
 
 typedef struct {
     const char *name;
@@ -516,6 +562,14 @@ static const builtin_entry builtins[] = {
     {"clear_error",    builtin_clear_error},
     {"throw_err",      builtin_throw_err},
     {"is_error",       builtin_is_error},
+    {"mesh_init",      builtin_mesh_init},
+    {"mesh_mode",      builtin_mesh_mode},
+    {"mesh_set",       builtin_mesh_set},
+    {"mesh_get",       builtin_mesh_get},
+    {"mesh_call",      builtin_mesh_call},
+    {"mesh_trigger",   builtin_mesh_trigger},
+    {"mesh_peers",     builtin_mesh_peers},
+    {"mesh_node_id",   builtin_mesh_node_id},
     {NULL, NULL}
 };
 

@@ -14,6 +14,7 @@
 #include "medomax_vm.h"
 #include "medomax_jit.h"
 #include "medo_stdlib.h"
+#include "medo_mesh.h"
 #include "kernel.h"
 #include "driver/gpio.h"
 #include "esp_rom_sys.h"
@@ -83,6 +84,8 @@ typedef enum {
     BI_CLASS_NEW, BI_OBJ_NEW, BI_OBJ_SET, BI_OBJ_GET, BI_OBJ_HAS, BI_OBJ_CLASS,
     BI_JSON_ENCODE, BI_JSON_DECODE, BI_JSON_GET, BI_URL_ENCODE,
     BI_LAST_ERROR, BI_CLEAR_ERROR, BI_THROW_ERR, BI_IS_ERROR,
+    BI_MESH_INIT, BI_MESH_MODE, BI_MESH_SET, BI_MESH_GET,
+    BI_MESH_CALL, BI_MESH_TRIGGER, BI_MESH_PEERS, BI_MESH_NODE_ID,
 } mmx_builtin_t;
 
 typedef struct {
@@ -207,6 +210,14 @@ static mmx_builtin_t lookup_builtin(const char *name) {
     if (strcmp(name, "clear_error") == 0) return BI_CLEAR_ERROR;
     if (strcmp(name, "throw_err") == 0)   return BI_THROW_ERR;
     if (strcmp(name, "is_error") == 0)    return BI_IS_ERROR;
+    if (strcmp(name, "mesh_init") == 0)   return BI_MESH_INIT;
+    if (strcmp(name, "mesh_mode") == 0)   return BI_MESH_MODE;
+    if (strcmp(name, "mesh_set") == 0)    return BI_MESH_SET;
+    if (strcmp(name, "mesh_get") == 0)    return BI_MESH_GET;
+    if (strcmp(name, "mesh_call") == 0)   return BI_MESH_CALL;
+    if (strcmp(name, "mesh_trigger") == 0) return BI_MESH_TRIGGER;
+    if (strcmp(name, "mesh_peers") == 0)  return BI_MESH_PEERS;
+    if (strcmp(name, "mesh_node_id") == 0) return BI_MESH_NODE_ID;
     return BI_NONE;
 }
 
@@ -641,6 +652,47 @@ static medomax_value_t exec_builtin(mmx_builtin_t bi, medomax_value_t *args, int
         case BI_CLEAR_ERROR: medo_err_clear(); return medomax_val_null();
         case BI_THROW_ERR: { char msg[64] = "error"; if (argc >= 1) medomax_val_to_string(args[0], msg, sizeof(msg)); medo_err_set(msg); return medomax_val_null(); }
         case BI_IS_ERROR: return medomax_val_bool(medo_err_has() != 0);
+        case BI_MESH_INIT: {
+            if (argc < 2) return medomax_val_int(-1);
+            char rs[16]; medomax_val_to_string(args[0], rs, sizeof(rs));
+            medo_mesh_role_t role = (strcmp(rs, "ruler") == 0) ? MESH_ROLE_RULER :
+                                    (strcmp(rs, "worker") == 0) ? MESH_ROLE_WORKER : MESH_ROLE_PEER;
+            return medomax_val_int(medo_mesh_init(role, (uint8_t)medomax_val_as_int(args[1])));
+        }
+        case BI_MESH_MODE: {
+            if (argc < 1) return medomax_val_int(-1);
+            char ms[16]; medomax_val_to_string(args[0], ms, sizeof(ms));
+            medo_mesh_transport_t t = (strcmp(ms, "espnow") == 0) ? MESH_TRANSPORT_ESPNOW :
+                                      (strcmp(ms, "uart") == 0) ? MESH_TRANSPORT_UART : MESH_TRANSPORT_BOTH;
+            return medomax_val_int(medo_mesh_set_transport(t));
+        }
+        case BI_MESH_SET: {
+            if (argc < 2) return medomax_val_int(-1);
+            char k[MEDO_MESH_KEY_LEN], v[MEDO_MESH_VAL_LEN];
+            medomax_val_to_string(args[0], k, sizeof(k)); medomax_val_to_string(args[1], v, sizeof(v));
+            uint8_t dst = (argc >= 3) ? (uint8_t)medomax_val_as_int(args[2]) : MEDO_MESH_BROADCAST;
+            return medomax_val_int(medo_mesh_set_var(k, v, dst));
+        }
+        case BI_MESH_GET: {
+            if (argc < 1) return medomax_val_string(arena, "", 0);
+            char k[MEDO_MESH_KEY_LEN], v[MEDO_MESH_VAL_LEN] = "";
+            medomax_val_to_string(args[0], k, sizeof(k)); medo_mesh_get_var(k, v, sizeof(v));
+            return medomax_val_string(arena, v, strlen(v));
+        }
+        case BI_MESH_CALL: {
+            if (argc < 2) return medomax_val_int(-1);
+            char fn[MEDO_MESH_KEY_LEN], arg[MEDO_MESH_VAL_LEN] = "";
+            medomax_val_to_string(args[1], fn, sizeof(fn)); if (argc >= 3) medomax_val_to_string(args[2], arg, sizeof(arg));
+            return medomax_val_int(medo_mesh_call_func((uint8_t)medomax_val_as_int(args[0]), fn, arg));
+        }
+        case BI_MESH_TRIGGER: {
+            if (argc < 2) return medomax_val_int(-1);
+            char ev[MEDO_MESH_KEY_LEN], pl[MEDO_MESH_VAL_LEN] = "";
+            medomax_val_to_string(args[1], ev, sizeof(ev)); if (argc >= 3) medomax_val_to_string(args[2], pl, sizeof(pl));
+            return medomax_val_int(medo_mesh_trigger((uint8_t)medomax_val_as_int(args[0]), ev, pl));
+        }
+        case BI_MESH_PEERS: return medomax_val_int(medo_mesh_peer_count());
+        case BI_MESH_NODE_ID: return medomax_val_int(medo_mesh_get_node_id());
         default:
             return medomax_val_null();
     }
