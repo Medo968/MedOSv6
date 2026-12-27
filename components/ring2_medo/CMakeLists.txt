@@ -6,6 +6,7 @@ idf_component_register(
         medo_builtins.c
         medo_hw_libs.c
         medo_ast_load.c
+        medo_stdlib.c
     INCLUDE_DIRS "."
     PRIV_REQUIRES ring0_kernel esp_driver_gpio
 )

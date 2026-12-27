@@ -13,6 +13,7 @@
 
 #include "medomax_vm.h"
 #include "medomax_jit.h"
+#include "medo_stdlib.h"
 #include "kernel.h"
 #include "driver/gpio.h"
 #include "esp_rom_sys.h"
@@ -76,6 +77,12 @@ typedef enum {
     BI_PWM_RAMP,
     BI_PID_STEP,
     BI_GPIO_BURST,
+    /* Stdlib: Lists, Dicts, Classes/Objects, JSON, URL, Errors */
+    BI_LIST_NEW, BI_LIST_PUSH, BI_LIST_GET, BI_LIST_SET, BI_LIST_POP, BI_LIST_LEN, BI_LIST_JOIN, BI_LIST_CLEAR,
+    BI_DICT_NEW, BI_DICT_SET, BI_DICT_GET, BI_DICT_HAS, BI_DICT_DEL, BI_DICT_KEYS, BI_DICT_LEN,
+    BI_CLASS_NEW, BI_OBJ_NEW, BI_OBJ_SET, BI_OBJ_GET, BI_OBJ_HAS, BI_OBJ_CLASS,
+    BI_JSON_ENCODE, BI_JSON_DECODE, BI_JSON_GET, BI_URL_ENCODE,
+    BI_LAST_ERROR, BI_CLEAR_ERROR, BI_THROW_ERR, BI_IS_ERROR,
 } mmx_builtin_t;
 
 typedef struct {
@@ -171,6 +178,35 @@ static mmx_builtin_t lookup_builtin(const char *name) {
     if (strcmp(name, "pwm_ramp") == 0)   return BI_PWM_RAMP;
     if (strcmp(name, "pid_step") == 0)   return BI_PID_STEP;
     if (strcmp(name, "gpio_burst") == 0) return BI_GPIO_BURST;
+    if (strcmp(name, "list_new") == 0 || strcmp(name, "slist_new") == 0) return BI_LIST_NEW;
+    if (strcmp(name, "list_push") == 0 || strcmp(name, "slist_push") == 0) return BI_LIST_PUSH;
+    if (strcmp(name, "list_get") == 0 || strcmp(name, "slist_get") == 0) return BI_LIST_GET;
+    if (strcmp(name, "list_set") == 0 || strcmp(name, "slist_set") == 0) return BI_LIST_SET;
+    if (strcmp(name, "list_pop") == 0 || strcmp(name, "slist_pop") == 0) return BI_LIST_POP;
+    if (strcmp(name, "list_len") == 0 || strcmp(name, "slist_len") == 0) return BI_LIST_LEN;
+    if (strcmp(name, "list_join") == 0 || strcmp(name, "slist_join") == 0) return BI_LIST_JOIN;
+    if (strcmp(name, "list_clear") == 0 || strcmp(name, "slist_clear") == 0) return BI_LIST_CLEAR;
+    if (strcmp(name, "dict_new") == 0)    return BI_DICT_NEW;
+    if (strcmp(name, "dict_set") == 0)    return BI_DICT_SET;
+    if (strcmp(name, "dict_get") == 0)    return BI_DICT_GET;
+    if (strcmp(name, "dict_has") == 0)    return BI_DICT_HAS;
+    if (strcmp(name, "dict_del") == 0)    return BI_DICT_DEL;
+    if (strcmp(name, "dict_keys") == 0)   return BI_DICT_KEYS;
+    if (strcmp(name, "dict_len") == 0)    return BI_DICT_LEN;
+    if (strcmp(name, "class_new") == 0)   return BI_CLASS_NEW;
+    if (strcmp(name, "obj_new") == 0)     return BI_OBJ_NEW;
+    if (strcmp(name, "obj_set") == 0)     return BI_OBJ_SET;
+    if (strcmp(name, "obj_get") == 0)     return BI_OBJ_GET;
+    if (strcmp(name, "obj_has") == 0)     return BI_OBJ_HAS;
+    if (strcmp(name, "obj_class") == 0)   return BI_OBJ_CLASS;
+    if (strcmp(name, "json_encode") == 0) return BI_JSON_ENCODE;
+    if (strcmp(name, "json_decode") == 0) return BI_JSON_DECODE;
+    if (strcmp(name, "json_get") == 0)    return BI_JSON_GET;
+    if (strcmp(name, "url_encode") == 0)  return BI_URL_ENCODE;
+    if (strcmp(name, "last_error") == 0)  return BI_LAST_ERROR;
+    if (strcmp(name, "clear_error") == 0) return BI_CLEAR_ERROR;
+    if (strcmp(name, "throw_err") == 0)   return BI_THROW_ERR;
+    if (strcmp(name, "is_error") == 0)    return BI_IS_ERROR;
     return BI_NONE;
 }
 
@@ -576,6 +612,35 @@ static medomax_value_t exec_builtin(mmx_builtin_t bi, medomax_value_t *args, int
             }
             return medomax_val_int(count);
         }
+        case BI_LIST_NEW: { char h[16]; if (medo_slist_new(h, sizeof(h)) != 0) return medomax_val_null(); return medomax_val_string(arena, h, strlen(h)); }
+        case BI_LIST_PUSH: { if (argc < 2) return medomax_val_int(-1); char h[16], v[64]; medomax_val_to_string(args[0], h, sizeof(h)); medomax_val_to_string(args[1], v, sizeof(v)); return medomax_val_int(medo_slist_push(h, v)); }
+        case BI_LIST_GET: { if (argc < 2) return medomax_val_string(arena, "", 0); char h[16], v[64] = ""; medomax_val_to_string(args[0], h, sizeof(h)); medo_slist_get(h, medomax_val_as_int(args[1]), v, sizeof(v)); return medomax_val_string(arena, v, strlen(v)); }
+        case BI_LIST_SET: { if (argc < 3) return medomax_val_int(0); char h[16], v[64]; medomax_val_to_string(args[0], h, sizeof(h)); medomax_val_to_string(args[2], v, sizeof(v)); return medomax_val_int(medo_slist_set(h, medomax_val_as_int(args[1]), v) == 0 ? 1 : 0); }
+        case BI_LIST_POP: { if (argc < 1) return medomax_val_string(arena, "", 0); char h[16], v[64] = ""; medomax_val_to_string(args[0], h, sizeof(h)); medo_slist_pop(h, v, sizeof(v)); return medomax_val_string(arena, v, strlen(v)); }
+        case BI_LIST_LEN: { if (argc < 1) return medomax_val_int(0); char h[16]; medomax_val_to_string(args[0], h, sizeof(h)); return medomax_val_int(medo_slist_len(h)); }
+        case BI_LIST_JOIN: { if (argc < 1) return medomax_val_string(arena, "", 0); char h[16], sep[16] = ",", out[160] = ""; medomax_val_to_string(args[0], h, sizeof(h)); if (argc >= 2) medomax_val_to_string(args[1], sep, sizeof(sep)); medo_slist_join(h, sep, out, sizeof(out)); return medomax_val_string(arena, out, strlen(out)); }
+        case BI_LIST_CLEAR: { if (argc < 1) return medomax_val_int(0); char h[16]; medomax_val_to_string(args[0], h, sizeof(h)); return medomax_val_int(medo_slist_clear(h) == 0 ? 1 : 0); }
+        case BI_DICT_NEW: { char h[16]; if (medo_dict_new(h, sizeof(h)) != 0) return medomax_val_null(); return medomax_val_string(arena, h, strlen(h)); }
+        case BI_DICT_SET:
+        case BI_OBJ_SET: { if (argc < 3) return medomax_val_int(0); char h[16], k[32], v[64]; medomax_val_to_string(args[0], h, sizeof(h)); medomax_val_to_string(args[1], k, sizeof(k)); medomax_val_to_string(args[2], v, sizeof(v)); return medomax_val_int(medo_dict_set(h, k, v) == 0 ? 1 : 0); }
+        case BI_DICT_GET:
+        case BI_OBJ_GET: { if (argc < 2) return medomax_val_string(arena, "", 0); char h[16], k[32], v[64] = ""; medomax_val_to_string(args[0], h, sizeof(h)); medomax_val_to_string(args[1], k, sizeof(k)); medo_dict_get(h, k, v, sizeof(v)); return medomax_val_string(arena, v, strlen(v)); }
+        case BI_DICT_HAS:
+        case BI_OBJ_HAS: { if (argc < 2) return medomax_val_bool(false); char h[16], k[32]; medomax_val_to_string(args[0], h, sizeof(h)); medomax_val_to_string(args[1], k, sizeof(k)); return medomax_val_bool(medo_dict_has(h, k) != 0); }
+        case BI_DICT_DEL: { if (argc < 2) return medomax_val_int(0); char h[16], k[32]; medomax_val_to_string(args[0], h, sizeof(h)); medomax_val_to_string(args[1], k, sizeof(k)); return medomax_val_int(medo_dict_del(h, k)); }
+        case BI_DICT_KEYS: { if (argc < 1) return medomax_val_null(); char h[16], lh[16]; medomax_val_to_string(args[0], h, sizeof(h)); if (medo_dict_keys(h, lh, sizeof(lh)) != 0) return medomax_val_null(); return medomax_val_string(arena, lh, strlen(lh)); }
+        case BI_DICT_LEN: { if (argc < 1) return medomax_val_int(0); char h[16]; medomax_val_to_string(args[0], h, sizeof(h)); return medomax_val_int(medo_dict_len(h)); }
+        case BI_CLASS_NEW: { char nm[24] = "Object", h[16]; if (argc >= 1) medomax_val_to_string(args[0], nm, sizeof(nm)); if (medo_class_new(nm, h, sizeof(h)) != 0) return medomax_val_null(); return medomax_val_string(arena, h, strlen(h)); }
+        case BI_OBJ_NEW: { if (argc < 1) return medomax_val_null(); char ch[16], oh[16]; medomax_val_to_string(args[0], ch, sizeof(ch)); if (medo_obj_new(ch, oh, sizeof(oh)) != 0) return medomax_val_null(); return medomax_val_string(arena, oh, strlen(oh)); }
+        case BI_OBJ_CLASS: { if (argc < 1) return medomax_val_string(arena, "", 0); char h[16], nm[24] = ""; medomax_val_to_string(args[0], h, sizeof(h)); medo_obj_class(h, nm, sizeof(nm)); return medomax_val_string(arena, nm, strlen(nm)); }
+        case BI_JSON_ENCODE: { if (argc < 1) return medomax_val_string(arena, "null", 4); char in[64], out[256] = ""; medomax_val_to_string(args[0], in, sizeof(in)); medo_json_encode(in, out, sizeof(out)); return medomax_val_string(arena, out, strlen(out)); }
+        case BI_JSON_DECODE: { if (argc < 1) return medomax_val_null(); char in[256], out[64] = ""; medomax_val_to_string(args[0], in, sizeof(in)); if (medo_json_decode(in, out, sizeof(out)) != 0) return medomax_val_null(); return medomax_val_string(arena, out, strlen(out)); }
+        case BI_JSON_GET: { if (argc < 2) return medomax_val_string(arena, "", 0); char js[256], p[64], out[64] = ""; medomax_val_to_string(args[0], js, sizeof(js)); medomax_val_to_string(args[1], p, sizeof(p)); medo_json_get(js, p, out, sizeof(out)); return medomax_val_string(arena, out, strlen(out)); }
+        case BI_URL_ENCODE: { if (argc < 1) return medomax_val_string(arena, "", 0); char in[64], out[192] = ""; medomax_val_to_string(args[0], in, sizeof(in)); medo_url_encode(in, out, sizeof(out)); return medomax_val_string(arena, out, strlen(out)); }
+        case BI_LAST_ERROR: { const char *e = medo_err_get(); return medomax_val_string(arena, e, strlen(e)); }
+        case BI_CLEAR_ERROR: medo_err_clear(); return medomax_val_null();
+        case BI_THROW_ERR: { char msg[64] = "error"; if (argc >= 1) medomax_val_to_string(args[0], msg, sizeof(msg)); medo_err_set(msg); return medomax_val_null(); }
+        case BI_IS_ERROR: return medomax_val_bool(medo_err_has() != 0);
         default:
             return medomax_val_null();
     }

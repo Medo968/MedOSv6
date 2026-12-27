@@ -1,8 +1,10 @@
 #include "medo_builtins.h"
+#include "medo_stdlib.h"
 #include "kernel.h"
 #include "driver/gpio.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static medo_value_t builtin_tal3(medo_value_t *args, int argc, medo_arena_t *arena) {
     (void)arena;
@@ -296,6 +298,157 @@ static medo_value_t builtin_pid_step(medo_value_t *args, int argc, medo_arena_t 
     return medo_val_int((kp * err + ki * integral + kd * deriv) / 100);
 }
 
+static medo_value_t builtin_str_trim(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 1) return medo_val_string(ar, "", 0);
+    char s[256]; medo_val_to_string(a[0], s, sizeof(s));
+    char *st = s; while (*st == ' ' || *st == '\t' || *st == '\r' || *st == '\n') st++;
+    size_t len = strlen(st);
+    while (len > 0 && (st[len-1] == ' ' || st[len-1] == '\t' || st[len-1] == '\r' || st[len-1] == '\n')) st[--len] = '\0';
+    return medo_val_string(ar, st, len);
+}
+static medo_value_t builtin_str_upper(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 1) return medo_val_string(ar, "", 0);
+    char s[256]; medo_val_to_string(a[0], s, sizeof(s));
+    for (char *p = s; *p; p++) if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 'a' + 'A');
+    return medo_val_string(ar, s, strlen(s));
+}
+static medo_value_t builtin_str_lower(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 1) return medo_val_string(ar, "", 0);
+    char s[256]; medo_val_to_string(a[0], s, sizeof(s));
+    for (char *p = s; *p; p++) if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
+    return medo_val_string(ar, s, strlen(s));
+}
+static medo_value_t builtin_str_contains(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 2) return medo_val_bool(false);
+    char hay[256], nd[64]; medo_val_to_string(a[0], hay, sizeof(hay)); medo_val_to_string(a[1], nd, sizeof(nd));
+    return medo_val_bool(strstr(hay, nd) != NULL);
+}
+static medo_value_t builtin_dict_new(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)a; (void)n; char h[16]; if (medo_dict_new(h, sizeof(h)) != 0) return medo_val_null();
+    return medo_val_string(ar, h, strlen(h));
+}
+static medo_value_t builtin_dict_set(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 3) return medo_val_int(0);
+    char h[16], k[32], v[64]; medo_val_to_string(a[0], h, sizeof(h)); medo_val_to_string(a[1], k, sizeof(k)); medo_val_to_string(a[2], v, sizeof(v));
+    return medo_val_int(medo_dict_set(h, k, v) == 0 ? 1 : 0);
+}
+static medo_value_t builtin_dict_get(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 2) return medo_val_string(ar, "", 0);
+    char h[16], k[32], v[64] = ""; medo_val_to_string(a[0], h, sizeof(h)); medo_val_to_string(a[1], k, sizeof(k));
+    medo_dict_get(h, k, v, sizeof(v)); return medo_val_string(ar, v, strlen(v));
+}
+static medo_value_t builtin_dict_has(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 2) return medo_val_bool(false);
+    char h[16], k[32]; medo_val_to_string(a[0], h, sizeof(h)); medo_val_to_string(a[1], k, sizeof(k));
+    return medo_val_bool(medo_dict_has(h, k) != 0);
+}
+static medo_value_t builtin_dict_del(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 2) return medo_val_int(0);
+    char h[16], k[32]; medo_val_to_string(a[0], h, sizeof(h)); medo_val_to_string(a[1], k, sizeof(k));
+    return medo_val_int(medo_dict_del(h, k));
+}
+static medo_value_t builtin_dict_keys(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 1) return medo_val_null();
+    char h[16], lh[16]; medo_val_to_string(a[0], h, sizeof(h));
+    if (medo_dict_keys(h, lh, sizeof(lh)) != 0) return medo_val_null();
+    return medo_val_string(ar, lh, strlen(lh));
+}
+static medo_value_t builtin_dict_len(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 1) return medo_val_int(0);
+    char h[16]; medo_val_to_string(a[0], h, sizeof(h)); return medo_val_int(medo_dict_len(h));
+}
+static medo_value_t builtin_slist_new(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)a; (void)n; char h[16]; if (medo_slist_new(h, sizeof(h)) != 0) return medo_val_null();
+    return medo_val_string(ar, h, strlen(h));
+}
+static medo_value_t builtin_slist_push(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 2) return medo_val_int(-1);
+    char h[16], v[64]; medo_val_to_string(a[0], h, sizeof(h)); medo_val_to_string(a[1], v, sizeof(v));
+    return medo_val_int(medo_slist_push(h, v));
+}
+static medo_value_t builtin_slist_get(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 2) return medo_val_string(ar, "", 0);
+    char h[16], v[64] = ""; medo_val_to_string(a[0], h, sizeof(h));
+    medo_slist_get(h, medo_val_as_int(a[1]), v, sizeof(v)); return medo_val_string(ar, v, strlen(v));
+}
+static medo_value_t builtin_slist_set(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 3) return medo_val_int(0);
+    char h[16], v[64]; medo_val_to_string(a[0], h, sizeof(h)); medo_val_to_string(a[2], v, sizeof(v));
+    return medo_val_int(medo_slist_set(h, medo_val_as_int(a[1]), v) == 0 ? 1 : 0);
+}
+static medo_value_t builtin_slist_pop(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 1) return medo_val_string(ar, "", 0);
+    char h[16], v[64] = ""; medo_val_to_string(a[0], h, sizeof(h));
+    medo_slist_pop(h, v, sizeof(v)); return medo_val_string(ar, v, strlen(v));
+}
+static medo_value_t builtin_slist_len(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 1) return medo_val_int(0);
+    char h[16]; medo_val_to_string(a[0], h, sizeof(h)); return medo_val_int(medo_slist_len(h));
+}
+static medo_value_t builtin_slist_join(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 1) return medo_val_string(ar, "", 0);
+    char h[16], sep[16] = ",", out[160] = ""; medo_val_to_string(a[0], h, sizeof(h));
+    if (n >= 2) medo_val_to_string(a[1], sep, sizeof(sep));
+    medo_slist_join(h, sep, out, sizeof(out)); return medo_val_string(ar, out, strlen(out));
+}
+static medo_value_t builtin_slist_clear(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 1) return medo_val_int(0);
+    char h[16]; medo_val_to_string(a[0], h, sizeof(h)); return medo_val_int(medo_slist_clear(h) == 0 ? 1 : 0);
+}
+static medo_value_t builtin_class_new(medo_value_t *a, int n, medo_arena_t *ar) {
+    char nm[24] = "Object", h[16]; if (n >= 1) medo_val_to_string(a[0], nm, sizeof(nm));
+    if (medo_class_new(nm, h, sizeof(h)) != 0) return medo_val_null();
+    return medo_val_string(ar, h, strlen(h));
+}
+static medo_value_t builtin_obj_new(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 1) return medo_val_null();
+    char ch[16], oh[16]; medo_val_to_string(a[0], ch, sizeof(ch));
+    if (medo_obj_new(ch, oh, sizeof(oh)) != 0) return medo_val_null();
+    return medo_val_string(ar, oh, strlen(oh));
+}
+static medo_value_t builtin_obj_set(medo_value_t *a, int n, medo_arena_t *ar) { return builtin_dict_set(a, n, ar); }
+static medo_value_t builtin_obj_get(medo_value_t *a, int n, medo_arena_t *ar) { return builtin_dict_get(a, n, ar); }
+static medo_value_t builtin_obj_has(medo_value_t *a, int n, medo_arena_t *ar) { return builtin_dict_has(a, n, ar); }
+static medo_value_t builtin_obj_class(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 1) return medo_val_string(ar, "", 0);
+    char h[16], nm[24] = ""; medo_val_to_string(a[0], h, sizeof(h));
+    medo_obj_class(h, nm, sizeof(nm)); return medo_val_string(ar, nm, strlen(nm));
+}
+static medo_value_t builtin_json_encode(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 1) return medo_val_string(ar, "null", 4);
+    char in[64], out[256] = ""; medo_val_to_string(a[0], in, sizeof(in));
+    medo_json_encode(in, out, sizeof(out)); return medo_val_string(ar, out, strlen(out));
+}
+static medo_value_t builtin_json_decode(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 1) return medo_val_null();
+    char in[256], out[64] = ""; medo_val_to_string(a[0], in, sizeof(in));
+    if (medo_json_decode(in, out, sizeof(out)) != 0) return medo_val_null();
+    return medo_val_string(ar, out, strlen(out));
+}
+static medo_value_t builtin_json_get(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 2) return medo_val_string(ar, "", 0);
+    char js[256], p[64], out[64] = ""; medo_val_to_string(a[0], js, sizeof(js)); medo_val_to_string(a[1], p, sizeof(p));
+    medo_json_get(js, p, out, sizeof(out)); return medo_val_string(ar, out, strlen(out));
+}
+static medo_value_t builtin_url_encode(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 1) return medo_val_string(ar, "", 0);
+    char in[64], out[192] = ""; medo_val_to_string(a[0], in, sizeof(in));
+    medo_url_encode(in, out, sizeof(out)); return medo_val_string(ar, out, strlen(out));
+}
+static medo_value_t builtin_last_error(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)a; (void)n; const char *e = medo_err_get(); return medo_val_string(ar, e, strlen(e));
+}
+static medo_value_t builtin_clear_error(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)a; (void)n; (void)ar; medo_err_clear(); return medo_val_null();
+}
+static medo_value_t builtin_throw_err(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; char msg[64] = "error"; if (n >= 1) medo_val_to_string(a[0], msg, sizeof(msg));
+    medo_err_set(msg); return medo_val_null();
+}
+static medo_value_t builtin_is_error(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)a; (void)n; (void)ar; return medo_val_bool(medo_err_has() != 0);
+}
+
 typedef struct {
     const char *name;
     medo_value_t (*func)(medo_value_t*, int, medo_arena_t*);
@@ -330,6 +483,39 @@ static const builtin_entry builtins[] = {
     {"pid_step",   builtin_pid_step},
     {"fs_read",    builtin_fs_read},
     {"fs_write",   builtin_fs_write},
+    {"str_trim",       builtin_str_trim},
+    {"str_upper",      builtin_str_upper},
+    {"str_lower",      builtin_str_lower},
+    {"str_contains",   builtin_str_contains},
+    {"dict_new",       builtin_dict_new},
+    {"dict_set",       builtin_dict_set},
+    {"dict_get",       builtin_dict_get},
+    {"dict_has",       builtin_dict_has},
+    {"dict_del",       builtin_dict_del},
+    {"dict_keys",      builtin_dict_keys},
+    {"dict_len",       builtin_dict_len},
+    {"slist_new",      builtin_slist_new},
+    {"slist_push",     builtin_slist_push},
+    {"slist_get",      builtin_slist_get},
+    {"slist_set",      builtin_slist_set},
+    {"slist_pop",      builtin_slist_pop},
+    {"slist_len",      builtin_slist_len},
+    {"slist_join",     builtin_slist_join},
+    {"slist_clear",    builtin_slist_clear},
+    {"class_new",      builtin_class_new},
+    {"obj_new",        builtin_obj_new},
+    {"obj_set",        builtin_obj_set},
+    {"obj_get",        builtin_obj_get},
+    {"obj_has",        builtin_obj_has},
+    {"obj_class",      builtin_obj_class},
+    {"json_encode",    builtin_json_encode},
+    {"json_decode",    builtin_json_decode},
+    {"json_get",       builtin_json_get},
+    {"url_encode",     builtin_url_encode},
+    {"last_error",     builtin_last_error},
+    {"clear_error",    builtin_clear_error},
+    {"throw_err",      builtin_throw_err},
+    {"is_error",       builtin_is_error},
     {NULL, NULL}
 };
 

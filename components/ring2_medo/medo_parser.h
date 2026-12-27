@@ -3,8 +3,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "medo_types.h"
+#include "medo_lexer.h"
 
-typedef enum : uint8_t {
+typedef enum {
     MEDO_NODE_PROGRAM,
     MEDO_NODE_BLOCK,
     MEDO_NODE_VAR_DECL,
@@ -30,7 +31,7 @@ typedef enum : uint8_t {
     MEDO_NODE_UNOP,
 } medo_node_kind_t;
 
-typedef enum : uint8_t {
+typedef enum {
     MEDO_OP_ADD, MEDO_OP_SUB, MEDO_OP_MUL, MEDO_OP_DIV, MEDO_OP_POW,
     MEDO_OP_EQ, MEDO_OP_NEQ, MEDO_OP_LT, MEDO_OP_GT, MEDO_OP_LE, MEDO_OP_GE,
     MEDO_OP_AND, MEDO_OP_OR,
@@ -48,19 +49,30 @@ typedef struct medo_if_branch {
     struct medo_if_branch *next;
 } medo_if_branch_t;
 
-/* Shrunk node struct: 32-bit int/float, 1-byte kind/op/bool/param_count, 16-bit line */
+/* Compact node struct: 32-bit int/float, 16-bit line */
 typedef struct medo_node {
-    medo_node_kind_t kind;
-    medo_op_t        op;
-    bool             bool_val;
-    uint8_t          param_count;
-    uint16_t         line;
-    int32_t          int_val;
-    float            float_val;
-    char            *str_val;
-    char            *name;
+    uint8_t           kind;
+    uint8_t           op;
+    bool              bool_val;
+    uint8_t           param_count;
+    uint16_t          line;
+    int32_t           int_val;
+    float             float_val;
+    char             *str_val;
+    char             *name;
     struct medo_node *a, *b, *c;
     medo_node_list_t *list;
     medo_if_branch_t *branches;
-    char           **params;
+    char            **params;
 } medo_node_t;
+
+typedef struct {
+    medo_token_stream_t *stream;
+    int pos;
+    medo_arena_t *arena;
+    char err[128];
+    bool has_error;
+} medo_parser_t;
+
+medo_node_t *medo_parse(medo_arena_t *arena, medo_token_stream_t *stream,
+                        char *err_buf, size_t err_buf_len);

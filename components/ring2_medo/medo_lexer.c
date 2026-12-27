@@ -47,9 +47,6 @@ static const kw_entry_t KEYWORDS[] = {
     {"la",        TOK_LA},
     {"true",      TOK_TRUE},
     {"false",     TOK_FALSE},
-    {"tal3",      TOK_TAL3},      // print
-    {"wait",      TOK_WAIT},      // delay
-    {"syscall",   TOK_SYSCALL},   // optional
     {NULL, TOK_EOF}
 };
 
