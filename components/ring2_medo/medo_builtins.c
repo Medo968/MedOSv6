@@ -573,26 +573,16 @@ static const builtin_entry builtins[] = {
     {NULL, NULL}
 };
 
-static medo_value_t make_builtin_func(medo_arena_t *a, const char *name, medo_value_t (*func)(medo_value_t*,int,medo_arena_t*)) {
-    medo_func_t *fn = (medo_func_t *)medo_arena_alloc(a, sizeof(medo_func_t));
-    if (!fn) return medo_val_null();
-    fn->name = medo_arena_strdup(a, name, 0);
-    fn->params = NULL;
-    fn->param_count = 0;
-    fn->body = NULL;
-    fn->builtin_func = func;
-    return medo_val_function(fn);
+medo_builtin_fn_t medo_builtins_lookup(const char *name) {
+    if (!name) return NULL;
+    for (int i = 0; builtins[i].name; i++) {
+        if (strcmp(builtins[i].name, name) == 0) return builtins[i].func;
+    }
+    return NULL;
 }
 
 void medo_builtins_init(medo_env_t **env, medo_arena_t *arena) {
-    for (int i = 0; builtins[i].name; i++) {
-        medo_value_t v = make_builtin_func(arena, builtins[i].name, builtins[i].func);
-        medo_env_t *new_e = (medo_env_t *)medo_arena_alloc(arena, sizeof(medo_env_t));
-        if (!new_e) return;
-        new_e->name = medo_arena_strdup(arena, builtins[i].name, 0);
-        new_e->value = v;
-        new_e->next = *env;
-        new_e->parent = NULL;
-        *env = new_e;
-    }
+    /* Zero-allocation: builtins are resolved directly from flash table via medo_builtins_lookup() */
+    (void)env;
+    (void)arena;
 }

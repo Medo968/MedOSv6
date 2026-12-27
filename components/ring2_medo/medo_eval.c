@@ -170,6 +170,19 @@ static medo_value_t eval_node(medo_node_t *node, medo_env_t **env, medo_arena_t 
             return medo_val_null();
         }
         case MEDO_NODE_CALL: {
+            if (node->a && node->a->kind == MEDO_NODE_IDENT) {
+                medo_builtin_fn_t bf = medo_builtins_lookup(node->a->name);
+                if (bf) {
+                    medo_value_t args[16];
+                    int argc = 0;
+                    medo_node_list_t *arg_list = node->list;
+                    while (arg_list && argc < 16) {
+                        args[argc++] = eval_node(arg_list->node, env, arena);
+                        arg_list = arg_list->next;
+                    }
+                    return bf(args, argc, arena);
+                }
+            }
             medo_value_t callee = eval_node(node->a, env, arena);
             if (callee.type == MEDO_FUNCTION) {
                 if (callee.as.fn->builtin_func) {

@@ -29,6 +29,8 @@ typedef struct {
     bool     active;
     uint8_t  node_id;
     uint8_t  role;
+    uint8_t  last_seq;
+    bool     has_seq;
     uint8_t  mac[6];
     uint32_t last_seen_ms;
 } mesh_peer_t;
@@ -79,23 +81,30 @@ uint8_t medo_mesh_checksum(const medo_mesh_pkt_t *pkt) {
     return x;
 }
 
-static void record_peer(uint8_t node_id, const uint8_t *mac) {
-    if (node_id == s_node_id || node_id == MEDO_MESH_BROADCAST) return;
+/* Returns true if this packet is a duplicate (same src_id & seq already seen) */
+static bool record_peer_and_check_dup(uint8_t node_id, uint8_t seq, const uint8_t *mac) {
+    if (node_id == s_node_id || node_id == MEDO_MESH_BROADCAST) return false;
     int free_idx = -1;
     for (int i = 0; i < MEDO_MESH_MAX_PEERS; i++) {
         if (s_peers[i].active && s_peers[i].node_id == node_id) {
+            bool dup = (s_peers[i].has_seq && s_peers[i].last_seq == seq);
+            s_peers[i].last_seq = seq;
+            s_peers[i].has_seq = true;
             s_peers[i].last_seen_ms = mesh_now_ms();
             if (mac) memcpy(s_peers[i].mac, mac, 6);
-            return;
+            return dup;
         }
         if (!s_peers[i].active && free_idx < 0) free_idx = i;
     }
     if (free_idx >= 0) {
         s_peers[free_idx].active = true;
         s_peers[free_idx].node_id = node_id;
+        s_peers[free_idx].last_seq = seq;
+        s_peers[free_idx].has_seq = true;
         s_peers[free_idx].last_seen_ms = mesh_now_ms();
         if (mac) memcpy(s_peers[free_idx].mac, mac, 6);
     }
+    return false;
 }
 
 static int kv_store_local(const char *key, const char *val) {
@@ -287,7 +296,9 @@ int medo_mesh_handle_packet(const medo_mesh_pkt_t *pkt, const uint8_t *src_mac) 
     if (medo_mesh_checksum(pkt) != pkt->checksum) return -1;
     if (pkt->src_id == s_node_id) return 0;
 
-    record_peer(pkt->src_id, src_mac);
+    if (record_peer_and_check_dup(pkt->src_id, pkt->seq, src_mac)) {
+        return 0; /* Duplicate packet dropped (hybrid UART+ESP-NOW loop guard) */
+    }
 
     if (pkt->dst_id != MEDO_MESH_BROADCAST && pkt->dst_id != s_node_id) {
         return 0;
@@ -352,6 +363,10 @@ int medo_mesh_handle_packet(const medo_mesh_pkt_t *pkt, const uint8_t *src_mac) 
 
 int medo_mesh_poll_uart(void) {
 #ifdef ESP_PLATFORM
+    size_t avail = 0;
+    if (uart_get_buffered_data_len(s_uart_port, &avail) != ESP_OK || avail < sizeof(medo_mesh_pkt_t)) {
+        return 0;
+    }
     medo_mesh_pkt_t pkt;
     int n = uart_read_bytes(s_uart_port, (uint8_t *)&pkt, sizeof(pkt), 0);
     if (n == (int)sizeof(pkt)) {

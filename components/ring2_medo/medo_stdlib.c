@@ -62,8 +62,24 @@ typedef struct {
     char vals[STDLIB_MAX_ENTRIES][STDLIB_MAX_VAL];
 } medo_map_store_t;
 
-static medo_list_store_t s_lists[STDLIB_MAX_LISTS];
-static medo_map_store_t  s_maps[STDLIB_MAX_DICTS];
+static medo_list_store_t *s_lists = NULL;
+static medo_map_store_t  *s_maps  = NULL;
+
+static int ensure_lists(void) {
+    if (!s_lists) {
+        s_lists = (medo_list_store_t *)calloc(STDLIB_MAX_LISTS, sizeof(medo_list_store_t));
+        if (!s_lists) { medo_err_set("out of memory allocating lists"); return -1; }
+    }
+    return 0;
+}
+
+static int ensure_maps(void) {
+    if (!s_maps) {
+        s_maps = (medo_map_store_t *)calloc(STDLIB_MAX_DICTS, sizeof(medo_map_store_t));
+        if (!s_maps) { medo_err_set("out of memory allocating maps"); return -1; }
+    }
+    return 0;
+}
 
 static int parse_handle(const char *h, char prefix) {
     if (!h || h[0] != '@' || h[1] != prefix) return -1;
@@ -74,7 +90,7 @@ static int parse_handle(const char *h, char prefix) {
 }
 
 static int parse_any_map_handle(const char *h) {
-    if (!h || h[0] != '@') return -1;
+    if (!s_maps || !h || h[0] != '@') return -1;
     if (h[1] != 'D' && h[1] != 'C' && h[1] != 'O') return -1;
     char *end = NULL;
     long idx = strtol(h + 2, &end, 10);
@@ -84,6 +100,7 @@ static int parse_any_map_handle(const char *h) {
 
 /* ── Lists ── */
 int medo_slist_new(char *out, size_t out_len) {
+    if (ensure_lists() != 0) return -1;
     for (int i = 0; i < STDLIB_MAX_LISTS; i++) {
         if (!s_lists[i].used) {
             s_lists[i].used = 1;
@@ -211,6 +228,7 @@ int medo_slist_clear(const char *handle) {
 
 /* ── Map pool helpers (dicts, classes, objects) ── */
 static int map_alloc(int kind, int parent_idx, const char *name) {
+    if (ensure_maps() != 0) return -1;
     for (int i = 0; i < STDLIB_MAX_DICTS; i++) {
         if (!s_maps[i].used) {
             s_maps[i].used = 1;
