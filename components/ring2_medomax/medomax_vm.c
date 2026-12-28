@@ -87,7 +87,7 @@ typedef enum {
     BI_MESH_INIT, BI_MESH_MODE, BI_MESH_SET, BI_MESH_GET,
     BI_MESH_CALL, BI_MESH_TRIGGER, BI_MESH_PEERS, BI_MESH_NODE_ID,
     BI_MESH_RAM_ALLOC, BI_MESH_RAM_WRITE, BI_MESH_RAM_READ, BI_MESH_RAM_FREE,
-    BI_MESH_JOB, BI_MESH_BEST_WORKER,
+    BI_MESH_JOB, BI_MESH_BEST_WORKER, BI_MESH_SET_PSK,
 } mmx_builtin_t;
 
 typedef struct {
@@ -226,6 +226,7 @@ static mmx_builtin_t lookup_builtin(const char *name) {
     if (strcmp(name, "mesh_ram_free") == 0)    return BI_MESH_RAM_FREE;
     if (strcmp(name, "mesh_job") == 0)         return BI_MESH_JOB;
     if (strcmp(name, "mesh_best_worker") == 0) return BI_MESH_BEST_WORKER;
+    if (strcmp(name, "mesh_set_psk") == 0)     return BI_MESH_SET_PSK;
     return BI_NONE;
 }
 
@@ -730,6 +731,11 @@ static medomax_value_t exec_builtin(mmx_builtin_t bi, medomax_value_t *args, int
             return medomax_val_int(medo_mesh_job_submit((uint8_t)medomax_val_as_int(args[0]), op, pl));
         }
         case BI_MESH_BEST_WORKER: return medomax_val_int(medo_mesh_pick_best_worker());
+        case BI_MESH_SET_PSK: {
+            if (argc < 1) return medomax_val_int(medo_mesh_set_psk(""));
+            char psk[33]; medomax_val_to_string(args[0], psk, sizeof(psk));
+            return medomax_val_int(medo_mesh_set_psk(psk));
+        }
         default:
             return medomax_val_null();
     }

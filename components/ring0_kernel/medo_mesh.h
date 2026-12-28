@@ -11,7 +11,7 @@ extern "C" {
 
 #define MEDO_MESH_MAGIC0      0x4Du  /* 'M' */
 #define MEDO_MESH_MAGIC1      0x4Du  /* 'M' */
-#define MEDO_MESH_VERSION     1u
+#define MEDO_MESH_VERSION     2u
 #define MEDO_MESH_BROADCAST   0xFFu
 
 #define MEDO_MESH_MAX_PEERS   8
@@ -20,6 +20,14 @@ extern "C" {
 #define MEDO_MESH_MAX_FUNCS   8
 #define MEDO_MESH_KEY_LEN     20
 #define MEDO_MESH_VAL_LEN     64
+
+#define MEDO_MESH_MAX_PENDING_ACKS 6
+#define MEDO_MESH_ACK_TIMEOUT_MS   250u
+#define MEDO_MESH_ACK_MAX_RETRIES  3u
+
+/* Packet flags (stored in pkt.reserved) */
+#define MEDO_MESH_FLAG_AUTH    0x01u  /* auth_tag holds keyed FNV-1a MAC */
+#define MEDO_MESH_FLAG_ACK_REQ 0x02u  /* sender expects MESH_MSG_ACK */
 
 typedef enum {
     MESH_ROLE_PEER         = 0,  /* All ESP32s equal: cooperative sharing */
@@ -51,23 +59,26 @@ typedef enum {
     MESH_MSG_JOB_SUBMIT = 12,
     MESH_MSG_JOB_RESULT = 13,
     MESH_MSG_STATS      = 14,
+    /* Reliability ACK */
+    MESH_MSG_ACK        = 15,
 } medo_mesh_msg_type_t;
 
 #define MEDO_MESH_MAX_RAM_SLOTS 4
 #define MEDO_MESH_MAX_RAM_BYTES (16u * 1024u)
 
-/* Compact fixed wire packet (~92 bytes — fits easily inside 250-byte ESP-NOW limit) */
+/* Compact fixed wire packet (~97 bytes — fits easily inside 250-byte ESP-NOW limit) */
 typedef struct __attribute__((packed)) {
-    uint8_t magic[2];
-    uint8_t ver;
-    uint8_t type;
-    uint8_t src_id;
-    uint8_t dst_id;
-    uint8_t seq;
-    uint8_t reserved;
-    char    key[MEDO_MESH_KEY_LEN];
-    char    val[MEDO_MESH_VAL_LEN];
-    uint8_t checksum;
+    uint8_t  magic[2];
+    uint8_t  ver;
+    uint8_t  type;
+    uint8_t  src_id;
+    uint8_t  dst_id;
+    uint8_t  seq;
+    uint8_t  reserved;   /* MEDO_MESH_FLAG_* bitmask */
+    char     key[MEDO_MESH_KEY_LEN];
+    char     val[MEDO_MESH_VAL_LEN];
+    uint32_t auth_tag;   /* Optional keyed integrity tag when PSK is configured */
+    uint8_t  checksum;
 } medo_mesh_pkt_t;
 
 typedef void (*medo_mesh_trigger_cb_t)(const char *event, const char *payload, uint8_t src_id);
@@ -77,14 +88,18 @@ typedef int  (*medo_mesh_func_cb_t)(const char *arg, char *out, size_t out_len);
 int      medo_mesh_init(medo_mesh_role_t role, uint8_t node_id);
 int      medo_mesh_set_transport(medo_mesh_transport_t transport);
 int      medo_mesh_set_uart(int uart_port);
+int      medo_mesh_set_psk(const char *psk);
 uint8_t  medo_mesh_get_node_id(void);
 int      medo_mesh_get_role(void);
 int      medo_mesh_peer_count(void);
 
-/* Packet handling (call from ESP-NOW recv callback or UART RX poll task) */
+/* Packet handling & reliability */
 uint8_t  medo_mesh_checksum(const medo_mesh_pkt_t *pkt);
+uint32_t medo_mesh_auth_tag(const medo_mesh_pkt_t *pkt, const char *psk);
 int      medo_mesh_handle_packet(const medo_mesh_pkt_t *pkt, const uint8_t *src_mac);
 int      medo_mesh_poll_uart(void);
+int      medo_mesh_poll_acks(void);
+int      medo_mesh_pending_acks(void);
 int      medo_mesh_ping(uint8_t dst_id);
 
 /* Data sharing (replicated KV table across cluster) */
@@ -105,10 +120,11 @@ int      medo_mesh_ram_write(uint8_t dst_id, const char *slot, const char *data)
 int      medo_mesh_ram_read(uint8_t dst_id, const char *slot);
 int      medo_mesh_ram_free(uint8_t dst_id, const char *slot);
 
-/* Distributed CPU offload & least-loaded worker scheduling */
+/* Distributed CPU offload & built-in worker math kernels */
 int      medo_mesh_send_stats(uint8_t dst_id);
 uint8_t  medo_mesh_pick_best_worker(void);
 int      medo_mesh_job_submit(uint8_t dst_id, const char *op, const char *payload);
+int      medo_mesh_job_exec_local(const char *op, const char *payload, char *out, size_t out_len);
 
 #ifdef __cplusplus
 }

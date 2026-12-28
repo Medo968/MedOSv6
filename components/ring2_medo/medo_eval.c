@@ -124,7 +124,8 @@ static medo_value_t eval_node(medo_node_t *node, medo_env_t **env, medo_arena_t 
             return medo_val_null();
         }
         case MEDO_NODE_FOR: {
-            while (!medos_ring2_should_stop()) {
+            uint32_t steps = 0;
+            while (!medos_ring2_should_stop() && steps++ < 100000u) {
                 if (!medo_val_truthy(eval_node(node->a, env, arena))) break;
                 eval_node(node->b, env, arena);
                 if (s_signal == MEDO_SIG_BREAK) { s_signal = MEDO_SIG_NONE; break; }

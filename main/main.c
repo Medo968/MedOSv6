@@ -6,6 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
 #include "kernel.h"
 #include "web_ide.h"
 #include "medo_interpreter.h"
@@ -29,6 +30,21 @@ static const ring2_runtime_ops_t medomax_ops = {
     .name   = "Medo Max",
     .ext    = ".mmx",
 };
+
+static void ota_confirm_valid(void) {
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    esp_ota_img_states_t state;
+    if (running && esp_ota_get_state_partition(running, &state) == ESP_OK) {
+        if (state == ESP_OTA_IMG_PENDING_VERIFY) {
+            esp_err_t rc = esp_ota_mark_app_valid_cancel_rollback();
+            if (rc == ESP_OK) {
+                ESP_LOGI(TAG, "OTA image verified — rollback cancelled.");
+            } else {
+                ESP_LOGW(TAG, "OTA verify failed: %s", esp_err_to_name(rc));
+            }
+        }
+    }
+}
 
 void app_main(void) {
     ESP_LOGI(TAG, "MedOS v%s booting (AP+STA, dual-OTA, low-RAM)...", MEDOS_VERSION_STR);
@@ -56,6 +72,9 @@ void app_main(void) {
             medos_ring2_exec_main();
         }
     }
+
+    /* Confirm OTA image only after kernel, Web IDE, and Ring 2 started cleanly */
+    ota_confirm_valid();
 
     ESP_LOGI(TAG, "MedOS v%s ready. Free heap: %lu B", MEDOS_VERSION_STR, (unsigned long)medos_mem_free());
     ESP_LOGI(TAG, "AP: medo_esp / 12345678  IDE: http://192.168.4.1");

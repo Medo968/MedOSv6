@@ -1,16 +1,16 @@
 /**
- * MedoMesh — Multi-ESP32 Cooperative Cluster & Sharing System
- * =============================================================
+ * MedoMesh — Multi-ESP32 Cooperative Cluster & Sharing System (v2)
+ * ==================================================================
  * Supports:
- *   - Ruler/Worker (1 coordinator + N workers) OR Peer Mesh (all equal)
- *   - Wireless via ESP-NOW (no Wi-Fi router needed, <2 ms latency)
- *   - Wired via framed UART (TX/RX/GND, magic "MM" + XOR checksum)
- *   - Hybrid mode (bridges wired + wireless ESP32s together)
+ *   - Dedicated System Ruler ("sys_ruler"), Ruler, Worker, and Peer Mesh roles
+ *   - Wireless via ESP-NOW, wired via framed UART, or hybrid ("both")
  *   - Shared cluster KV data (`mesh_set` / `mesh_get`)
- *   - Remote function calls (`mesh_call`)
- *   - Cross-ESP event triggers (`mesh_trigger`)
- *
- * Static RAM footprint: ~1.6 KB total on classic ESP32 (320 KB DRAM).
+ *   - Remote function calls (`mesh_call`) & event triggers (`mesh_trigger`)
+ *   - Remote RAM slots (lazy calloc, up to 4 x 16 KB per worker)
+ *   - Distributed CPU job offload with built-in math kernels:
+ *     sum, avg, max, argmax, dot, conv3x3
+ *   - Optional PSK-keyed FNV-1a packet authentication (`medo_mesh_set_psk`)
+ *   - ACK / timeout / retry queue for reliable unicast control packets
  */
 
 #include "medo_mesh.h"
@@ -54,17 +54,36 @@ typedef struct {
     medo_mesh_func_cb_t cb;
 } mesh_func_entry_t;
 
+typedef struct {
+    bool     used;
+    char     slot[MEDO_MESH_KEY_LEN];
+    uint32_t size;
+    char    *buf;
+} mesh_ram_slot_t;
+
+typedef struct {
+    bool            used;
+    uint8_t         seq;
+    uint8_t         dst_id;
+    uint8_t         retries;
+    uint32_t        sent_ms;
+    medo_mesh_pkt_t pkt;
+} mesh_pending_ack_t;
+
 static bool                  s_inited    = false;
 static uint8_t               s_node_id   = 1;
 static medo_mesh_role_t      s_role      = MESH_ROLE_PEER;
 static medo_mesh_transport_t s_transport = MESH_TRANSPORT_BOTH;
 static int                   s_uart_port = 1;
 static uint8_t               s_seq       = 0;
+static char                  s_psk[33]   = "";
 
-static mesh_peer_t       s_peers[MEDO_MESH_MAX_PEERS];
-static mesh_kv_t         s_kv[MEDO_MESH_MAX_KV];
-static mesh_trig_entry_t s_trigs[MEDO_MESH_MAX_TRIG];
-static mesh_func_entry_t s_funcs[MEDO_MESH_MAX_FUNCS];
+static mesh_peer_t        s_peers[MEDO_MESH_MAX_PEERS];
+static mesh_kv_t          s_kv[MEDO_MESH_MAX_KV];
+static mesh_trig_entry_t  s_trigs[MEDO_MESH_MAX_TRIG];
+static mesh_func_entry_t  s_funcs[MEDO_MESH_MAX_FUNCS];
+static mesh_ram_slot_t    s_ram_slots[MEDO_MESH_MAX_RAM_SLOTS];
+static mesh_pending_ack_t s_pending_acks[MEDO_MESH_MAX_PENDING_ACKS];
 
 static uint32_t mesh_now_ms(void) {
 #ifdef ESP_PLATFORM
@@ -74,12 +93,48 @@ static uint32_t mesh_now_ms(void) {
 #endif
 }
 
+static const char *role_name(medo_mesh_role_t r) {
+    switch (r) {
+        case MESH_ROLE_SYSTEM_RULER: return "sys_ruler";
+        case MESH_ROLE_RULER:        return "ruler";
+        case MESH_ROLE_WORKER:       return "worker";
+        default:                     return "peer";
+    }
+}
+
 uint8_t medo_mesh_checksum(const medo_mesh_pkt_t *pkt) {
     const uint8_t *b = (const uint8_t *)pkt;
     size_t n = sizeof(medo_mesh_pkt_t) - 1u;
     uint8_t x = 0;
     for (size_t i = 0; i < n; i++) x ^= b[i];
     return x;
+}
+
+uint32_t medo_mesh_auth_tag(const medo_mesh_pkt_t *pkt, const char *psk) {
+    if (!pkt || !psk || !psk[0]) return 0u;
+    uint32_t h = 2166136261u;
+    for (const char *p = psk; *p; p++) {
+        h ^= (uint8_t)*p;
+        h *= 16777619u;
+    }
+    const uint8_t *b = (const uint8_t *)pkt;
+    /* Hash everything up to auth_tag */
+    size_t n = offsetof(medo_mesh_pkt_t, auth_tag);
+    for (size_t i = 0; i < n; i++) {
+        h ^= b[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+int medo_mesh_set_psk(const char *psk) {
+    if (!psk || !psk[0]) {
+        s_psk[0] = '\0';
+        return 0;
+    }
+    strncpy(s_psk, psk, sizeof(s_psk) - 1u);
+    s_psk[sizeof(s_psk) - 1u] = '\0';
+    return 0;
 }
 
 /* Returns true if this packet is a duplicate (same src_id & seq already seen) */
@@ -155,8 +210,61 @@ static int send_raw_packet(const medo_mesh_pkt_t *pkt) {
     return rc;
 }
 
-static void init_packet(medo_mesh_pkt_t *pkt, uint8_t type, uint8_t dst_id,
-                        const char *key, const char *val) {
+static void track_pending_ack(const medo_mesh_pkt_t *pkt) {
+    if (!pkt || pkt->dst_id == MEDO_MESH_BROADCAST) return;
+    for (int i = 0; i < MEDO_MESH_MAX_PENDING_ACKS; i++) {
+        if (!s_pending_acks[i].used) {
+            s_pending_acks[i].used = true;
+            s_pending_acks[i].seq = pkt->seq;
+            s_pending_acks[i].dst_id = pkt->dst_id;
+            s_pending_acks[i].retries = 0;
+            s_pending_acks[i].sent_ms = mesh_now_ms();
+            s_pending_acks[i].pkt = *pkt;
+            return;
+        }
+    }
+}
+
+static void clear_pending_ack(uint8_t seq, uint8_t src_id) {
+    for (int i = 0; i < MEDO_MESH_MAX_PENDING_ACKS; i++) {
+        if (s_pending_acks[i].used &&
+            s_pending_acks[i].seq == seq &&
+            s_pending_acks[i].dst_id == src_id) {
+            s_pending_acks[i].used = false;
+            return;
+        }
+    }
+}
+
+int medo_mesh_pending_acks(void) {
+    int c = 0;
+    for (int i = 0; i < MEDO_MESH_MAX_PENDING_ACKS; i++) {
+        if (s_pending_acks[i].used) c++;
+    }
+    return c;
+}
+
+int medo_mesh_poll_acks(void) {
+    uint32_t now = mesh_now_ms();
+    int retried = 0;
+    for (int i = 0; i < MEDO_MESH_MAX_PENDING_ACKS; i++) {
+        if (!s_pending_acks[i].used) continue;
+        if ((now - s_pending_acks[i].sent_ms) >= MEDO_MESH_ACK_TIMEOUT_MS) {
+            if (s_pending_acks[i].retries >= MEDO_MESH_ACK_MAX_RETRIES) {
+                s_pending_acks[i].used = false;
+            } else {
+                s_pending_acks[i].retries++;
+                s_pending_acks[i].sent_ms = now;
+                send_raw_packet(&s_pending_acks[i].pkt);
+                retried++;
+            }
+        }
+    }
+    return retried;
+}
+
+static void init_packet_ex(medo_mesh_pkt_t *pkt, uint8_t type, uint8_t dst_id,
+                           const char *key, const char *val, uint8_t flags) {
     memset(pkt, 0, sizeof(*pkt));
     pkt->magic[0] = MEDO_MESH_MAGIC0;
     pkt->magic[1] = MEDO_MESH_MAGIC1;
@@ -165,9 +273,110 @@ static void init_packet(medo_mesh_pkt_t *pkt, uint8_t type, uint8_t dst_id,
     pkt->src_id   = s_node_id;
     pkt->dst_id   = dst_id;
     pkt->seq      = ++s_seq;
+    pkt->reserved = flags;
     if (key) strncpy(pkt->key, key, MEDO_MESH_KEY_LEN - 1);
     if (val) strncpy(pkt->val, val, MEDO_MESH_VAL_LEN - 1);
+    if (s_psk[0]) {
+        pkt->reserved |= MEDO_MESH_FLAG_AUTH;
+        pkt->auth_tag = medo_mesh_auth_tag(pkt, s_psk);
+    }
     pkt->checksum = medo_mesh_checksum(pkt);
+}
+
+static void init_packet(medo_mesh_pkt_t *pkt, uint8_t type, uint8_t dst_id,
+                        const char *key, const char *val) {
+    init_packet_ex(pkt, type, dst_id, key, val, 0u);
+}
+
+/* ── Built-in worker math kernels (dot, sum, avg, max, argmax, conv3x3) ── */
+static int parse_floats(const char *s, float *out, int max_n) {
+    if (!s || !out || max_n <= 0) return 0;
+    int n = 0;
+    const char *p = s;
+    while (*p && n < max_n) {
+        while (*p == ' ' || *p == ',' || *p == ';') p++;
+        if (!*p || *p == '|') break;
+        char *end = NULL;
+        float v = strtof(p, &end);
+        if (end == p) break;
+        out[n++] = v;
+        p = end;
+    }
+    return n;
+}
+
+static const char *lookup_ram_slot_buf(const char *slot) {
+    if (!slot || !slot[0]) return NULL;
+    for (int i = 0; i < MEDO_MESH_MAX_RAM_SLOTS; i++) {
+        if (s_ram_slots[i].used && strcmp(s_ram_slots[i].slot, slot) == 0 && s_ram_slots[i].buf) {
+            return s_ram_slots[i].buf;
+        }
+    }
+    return NULL;
+}
+
+int medo_mesh_job_exec_local(const char *op, const char *payload, char *out, size_t out_len) {
+    if (!op || !out || out_len == 0) return -1;
+    /* Allow payload to reference a local remote-RAM slot name directly */
+    const char *src = payload ? payload : "";
+    const char *slot_buf = lookup_ram_slot_buf(src);
+    if (slot_buf && slot_buf[0]) src = slot_buf;
+
+    float vals[32];
+    if (strcmp(op, "sum") == 0) {
+        int n = parse_floats(src, vals, 32);
+        float acc = 0.0f;
+        for (int i = 0; i < n; i++) acc += vals[i];
+        snprintf(out, out_len, "%.3f", acc);
+        return 0;
+    }
+    if (strcmp(op, "avg") == 0) {
+        int n = parse_floats(src, vals, 32);
+        if (n <= 0) { snprintf(out, out_len, "0.000"); return 0; }
+        float acc = 0.0f;
+        for (int i = 0; i < n; i++) acc += vals[i];
+        snprintf(out, out_len, "%.3f", acc / (float)n);
+        return 0;
+    }
+    if (strcmp(op, "max") == 0) {
+        int n = parse_floats(src, vals, 32);
+        if (n <= 0) { snprintf(out, out_len, "0.000"); return 0; }
+        float m = vals[0];
+        for (int i = 1; i < n; i++) if (vals[i] > m) m = vals[i];
+        snprintf(out, out_len, "%.3f", m);
+        return 0;
+    }
+    if (strcmp(op, "argmax") == 0) {
+        int n = parse_floats(src, vals, 32);
+        if (n <= 0) { snprintf(out, out_len, "-1"); return 0; }
+        int idx = 0;
+        for (int i = 1; i < n; i++) if (vals[i] > vals[idx]) idx = i;
+        snprintf(out, out_len, "%d", idx);
+        return 0;
+    }
+    if (strcmp(op, "dot") == 0) {
+        const char *sep = strchr(src, '|');
+        if (!sep) { snprintf(out, out_len, "err_no_sep"); return -1; }
+        float a[16], b[16];
+        int na = parse_floats(src, a, 16);
+        int nb = parse_floats(sep + 1, b, 16);
+        int n = (na < nb) ? na : nb;
+        float acc = 0.0f;
+        for (int i = 0; i < n; i++) acc += a[i] * b[i];
+        snprintf(out, out_len, "%.3f", acc);
+        return 0;
+    }
+    if (strcmp(op, "conv3x3") == 0) {
+        /* 3x3 edge-detect (Laplacian) kernel over 9 comma-separated pixel values */
+        static const float k[9] = { 0, -1, 0, -1, 4, -1, 0, -1, 0 };
+        int n = parse_floats(src, vals, 9);
+        if (n < 9) { snprintf(out, out_len, "err_need_9"); return -1; }
+        float acc = 0.0f;
+        for (int i = 0; i < 9; i++) acc += vals[i] * k[i];
+        snprintf(out, out_len, "%.3f", acc);
+        return 0;
+    }
+    return -1;
 }
 
 #ifdef ESP_PLATFORM
@@ -187,6 +396,8 @@ int medo_mesh_init(medo_mesh_role_t role, uint8_t node_id) {
         memset(s_kv, 0, sizeof(s_kv));
         memset(s_trigs, 0, sizeof(s_trigs));
         memset(s_funcs, 0, sizeof(s_funcs));
+        memset(s_ram_slots, 0, sizeof(s_ram_slots));
+        memset(s_pending_acks, 0, sizeof(s_pending_acks));
 #ifdef ESP_PLATFORM
         if (esp_now_init() == ESP_OK) {
             esp_now_register_recv_cb(on_espnow_recv);
@@ -224,16 +435,16 @@ int medo_mesh_peer_count(void) {
 
 int medo_mesh_ping(uint8_t dst_id) {
     medo_mesh_pkt_t pkt;
-    init_packet(&pkt, MESH_MSG_PING, dst_id, "role",
-                s_role == MESH_ROLE_RULER ? "ruler" :
-                s_role == MESH_ROLE_WORKER ? "worker" : "peer");
+    init_packet(&pkt, MESH_MSG_PING, dst_id, "role", role_name(s_role));
     return send_raw_packet(&pkt);
 }
 
 int medo_mesh_set_var(const char *key, const char *val, uint8_t dst_id) {
     kv_store_local(key, val);
     medo_mesh_pkt_t pkt;
-    init_packet(&pkt, MESH_MSG_VAR_SET, dst_id, key, val);
+    uint8_t flags = (dst_id != MEDO_MESH_BROADCAST) ? MEDO_MESH_FLAG_ACK_REQ : 0u;
+    init_packet_ex(&pkt, MESH_MSG_VAR_SET, dst_id, key, val, flags);
+    if (flags & MEDO_MESH_FLAG_ACK_REQ) track_pending_ack(&pkt);
     return send_raw_packet(&pkt);
 }
 
@@ -266,7 +477,9 @@ int medo_mesh_register_func(const char *name, medo_mesh_func_cb_t cb) {
 
 int medo_mesh_call_func(uint8_t dst_id, const char *name, const char *arg) {
     medo_mesh_pkt_t pkt;
-    init_packet(&pkt, MESH_MSG_FUNC_CALL, dst_id, name, arg ? arg : "");
+    uint8_t flags = (dst_id != MEDO_MESH_BROADCAST) ? MEDO_MESH_FLAG_ACK_REQ : 0u;
+    init_packet_ex(&pkt, MESH_MSG_FUNC_CALL, dst_id, name, arg ? arg : "", flags);
+    if (flags & MEDO_MESH_FLAG_ACK_REQ) track_pending_ack(&pkt);
     return send_raw_packet(&pkt);
 }
 
@@ -286,7 +499,9 @@ int medo_mesh_register_trigger(const char *event, medo_mesh_trigger_cb_t cb) {
 
 int medo_mesh_trigger(uint8_t dst_id, const char *event, const char *payload) {
     medo_mesh_pkt_t pkt;
-    init_packet(&pkt, MESH_MSG_TRIGGER, dst_id, event, payload ? payload : "");
+    uint8_t flags = (dst_id != MEDO_MESH_BROADCAST) ? MEDO_MESH_FLAG_ACK_REQ : 0u;
+    init_packet_ex(&pkt, MESH_MSG_TRIGGER, dst_id, event, payload ? payload : "", flags);
+    if (flags & MEDO_MESH_FLAG_ACK_REQ) track_pending_ack(&pkt);
     return send_raw_packet(&pkt);
 }
 
@@ -297,6 +512,14 @@ int medo_mesh_handle_packet(const medo_mesh_pkt_t *pkt, const uint8_t *src_mac) 
     if (medo_mesh_checksum(pkt) != pkt->checksum) return -1;
     if (pkt->src_id == s_node_id) return 0;
 
+    /* Enforce keyed auth tag whenever a PSK is set on this node */
+    if (s_psk[0]) {
+        if (!(pkt->reserved & MEDO_MESH_FLAG_AUTH) ||
+            medo_mesh_auth_tag(pkt, s_psk) != pkt->auth_tag) {
+            return -2; /* Auth failed — drop spoofed packet */
+        }
+    }
+
     if (record_peer_and_check_dup(pkt->src_id, pkt->seq, src_mac)) {
         return 0; /* Duplicate packet dropped (hybrid UART+ESP-NOW loop guard) */
     }
@@ -305,13 +528,37 @@ int medo_mesh_handle_packet(const medo_mesh_pkt_t *pkt, const uint8_t *src_mac) 
         return 0;
     }
 
+    /* Send ACK when requested on unicast messages */
+    if ((pkt->reserved & MEDO_MESH_FLAG_ACK_REQ) && pkt->dst_id == s_node_id && pkt->type != MESH_MSG_ACK) {
+        char seq_str[12];
+        snprintf(seq_str, sizeof(seq_str), "%u", (unsigned)pkt->seq);
+        medo_mesh_pkt_t ack;
+        init_packet(&ack, MESH_MSG_ACK, pkt->src_id, "ack", seq_str);
+        send_raw_packet(&ack);
+    }
+
     switch (pkt->type) {
+        case MESH_MSG_ACK: {
+            uint8_t ack_seq = (uint8_t)strtoul(pkt->val, NULL, 10);
+            clear_pending_ack(ack_seq, pkt->src_id);
+            break;
+        }
         case MESH_MSG_PING: {
             medo_mesh_pkt_t pong;
-            init_packet(&pong, MESH_MSG_PONG, pkt->src_id, "role",
-                        s_role == MESH_ROLE_RULER ? "ruler" :
-                        s_role == MESH_ROLE_WORKER ? "worker" : "peer");
+            init_packet(&pong, MESH_MSG_PONG, pkt->src_id, "role", role_name(s_role));
             send_raw_packet(&pong);
+            break;
+        }
+        case MESH_MSG_PONG: {
+            for (int i = 0; i < MEDO_MESH_MAX_PEERS; i++) {
+                if (s_peers[i].active && s_peers[i].node_id == pkt->src_id) {
+                    if (strcmp(pkt->val, "sys_ruler") == 0) s_peers[i].role = MESH_ROLE_SYSTEM_RULER;
+                    else if (strcmp(pkt->val, "ruler") == 0) s_peers[i].role = MESH_ROLE_RULER;
+                    else if (strcmp(pkt->val, "worker") == 0) s_peers[i].role = MESH_ROLE_WORKER;
+                    else s_peers[i].role = MESH_ROLE_PEER;
+                    break;
+                }
+            }
             break;
         }
         case MESH_MSG_VAR_SET:
@@ -371,13 +618,11 @@ int medo_mesh_handle_packet(const medo_mesh_pkt_t *pkt, const uint8_t *src_mac) 
             medo_mesh_ram_write(s_node_id, pkt->key, pkt->val);
             break;
         case MESH_MSG_RAM_READ: {
-            for (int i = 0; i < MEDO_MESH_MAX_RAM_SLOTS; i++) {
-                if (s_ram_slots[i].used && strcmp(s_ram_slots[i].slot, pkt->key) == 0 && s_ram_slots[i].buf) {
-                    medo_mesh_pkt_t reply;
-                    init_packet(&reply, MESH_MSG_VAR_SET, pkt->src_id, pkt->key, s_ram_slots[i].buf);
-                    send_raw_packet(&reply);
-                    break;
-                }
+            const char *buf = lookup_ram_slot_buf(pkt->key);
+            if (buf) {
+                medo_mesh_pkt_t reply;
+                init_packet(&reply, MESH_MSG_VAR_SET, pkt->src_id, pkt->key, buf);
+                send_raw_packet(&reply);
             }
             break;
         }
@@ -385,12 +630,15 @@ int medo_mesh_handle_packet(const medo_mesh_pkt_t *pkt, const uint8_t *src_mac) 
             medo_mesh_ram_free(s_node_id, pkt->key);
             break;
         case MESH_MSG_JOB_SUBMIT: {
-            /* Dispatch to registered compute function if present; otherwise store job & reply ack */
             char res[MEDO_MESH_VAL_LEN] = "queued";
-            for (int i = 0; i < MEDO_MESH_MAX_FUNCS; i++) {
-                if (s_funcs[i].used && strcmp(s_funcs[i].name, pkt->key) == 0 && s_funcs[i].cb) {
-                    s_funcs[i].cb(pkt->val, res, sizeof(res));
-                    break;
+            /* 1) Try built-in math kernels (sum/avg/max/argmax/dot/conv3x3) */
+            if (medo_mesh_job_exec_local(pkt->key, pkt->val, res, sizeof(res)) != 0) {
+                /* 2) Fall back to registered custom function callbacks */
+                for (int i = 0; i < MEDO_MESH_MAX_FUNCS; i++) {
+                    if (s_funcs[i].used && strcmp(s_funcs[i].name, pkt->key) == 0 && s_funcs[i].cb) {
+                        s_funcs[i].cb(pkt->val, res, sizeof(res));
+                        break;
+                    }
                 }
             }
             char rk[MEDO_MESH_KEY_LEN];
@@ -425,16 +673,6 @@ int medo_mesh_poll_uart(void) {
     return 0;
 }
 
-/* ── Remote RAM slots & distributed CPU offload (zero static cost when unused) ── */
-typedef struct {
-    bool     used;
-    char     slot[MEDO_MESH_KEY_LEN];
-    uint32_t size;
-    char    *buf;
-} mesh_ram_slot_t;
-
-static mesh_ram_slot_t s_ram_slots[MEDO_MESH_MAX_RAM_SLOTS];
-
 int medo_mesh_send_stats(uint8_t dst_id) {
     char val[MEDO_MESH_VAL_LEN];
 #ifdef ESP_PLATFORM
@@ -453,7 +691,6 @@ uint8_t medo_mesh_pick_best_worker(void) {
     int32_t best_kb = -1;
     for (int i = 0; i < MEDO_MESH_MAX_PEERS; i++) {
         if (!s_peers[i].active) continue;
-        /* Prefer workers over system_ruler; fall back to any peer with highest free_kb */
         char key[MEDO_MESH_KEY_LEN], v[16] = "0";
         snprintf(key, sizeof(key), "kb_%u", (unsigned)s_peers[i].node_id);
         medo_mesh_get_var(key, v, sizeof(v));
@@ -488,7 +725,8 @@ int medo_mesh_ram_alloc(uint8_t dst_id, const char *slot, uint32_t bytes) {
     char sz_str[24];
     snprintf(sz_str, sizeof(sz_str), "%lu", (unsigned long)bytes);
     medo_mesh_pkt_t pkt;
-    init_packet(&pkt, MESH_MSG_RAM_ALLOC, dst_id, slot, sz_str);
+    init_packet_ex(&pkt, MESH_MSG_RAM_ALLOC, dst_id, slot, sz_str, MEDO_MESH_FLAG_ACK_REQ);
+    track_pending_ack(&pkt);
     return send_raw_packet(&pkt);
 }
 
@@ -505,7 +743,8 @@ int medo_mesh_ram_write(uint8_t dst_id, const char *slot, const char *data) {
         return -1;
     }
     medo_mesh_pkt_t pkt;
-    init_packet(&pkt, MESH_MSG_RAM_WRITE, dst_id, slot, data);
+    init_packet_ex(&pkt, MESH_MSG_RAM_WRITE, dst_id, slot, data, MEDO_MESH_FLAG_ACK_REQ);
+    track_pending_ack(&pkt);
     return send_raw_packet(&pkt);
 }
 
@@ -529,7 +768,8 @@ int medo_mesh_ram_free(uint8_t dst_id, const char *slot) {
         return -1;
     }
     medo_mesh_pkt_t pkt;
-    init_packet(&pkt, MESH_MSG_RAM_FREE, dst_id, slot, "");
+    init_packet_ex(&pkt, MESH_MSG_RAM_FREE, dst_id, slot, "", MEDO_MESH_FLAG_ACK_REQ);
+    track_pending_ack(&pkt);
     return send_raw_packet(&pkt);
 }
 
@@ -540,6 +780,8 @@ int medo_mesh_job_submit(uint8_t dst_id, const char *op, const char *payload) {
         if (dst_id == 0) dst_id = MEDO_MESH_BROADCAST;
     }
     medo_mesh_pkt_t pkt;
-    init_packet(&pkt, MESH_MSG_JOB_SUBMIT, dst_id, op, payload ? payload : "");
+    uint8_t flags = (dst_id != MEDO_MESH_BROADCAST) ? MEDO_MESH_FLAG_ACK_REQ : 0u;
+    init_packet_ex(&pkt, MESH_MSG_JOB_SUBMIT, dst_id, op, payload ? payload : "", flags);
+    if (flags & MEDO_MESH_FLAG_ACK_REQ) track_pending_ack(&pkt);
     return send_raw_packet(&pkt);
 }

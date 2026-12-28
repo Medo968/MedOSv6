@@ -525,6 +525,11 @@ static medo_value_t builtin_mesh_job(medo_value_t *a, int n, medo_arena_t *ar) {
 static medo_value_t builtin_mesh_best_worker(medo_value_t *a, int n, medo_arena_t *ar) {
     (void)a; (void)n; (void)ar; return medo_val_int(medo_mesh_pick_best_worker());
 }
+static medo_value_t builtin_mesh_set_psk(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 1) return medo_val_int(medo_mesh_set_psk(""));
+    char psk[33]; medo_val_to_string(a[0], psk, sizeof(psk));
+    return medo_val_int(medo_mesh_set_psk(psk));
+}
 
 typedef struct {
     const char *name;
@@ -607,6 +612,7 @@ static const builtin_entry builtins[] = {
     {"mesh_ram_free",    builtin_mesh_ram_free},
     {"mesh_job",         builtin_mesh_job},
     {"mesh_best_worker", builtin_mesh_best_worker},
+    {"mesh_set_psk",     builtin_mesh_set_psk},
     {NULL, NULL}
 };
 
