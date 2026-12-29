@@ -16,6 +16,7 @@
 #include "medo_stdlib.h"
 #include "medo_mesh.h"
 #include "ext_ram.h"
+#include "mcp_registry.h"
 #include "kernel.h"
 #include "driver/gpio.h"
 #include "esp_rom_sys.h"
@@ -90,6 +91,7 @@ typedef enum {
     BI_MESH_RAM_ALLOC, BI_MESH_RAM_WRITE, BI_MESH_RAM_READ, BI_MESH_RAM_FREE,
     BI_MESH_JOB, BI_MESH_BEST_WORKER, BI_MESH_SET_PSK,
     BI_EXT_RAM_INIT, BI_EXT_RAM_INFO, BI_EXT_RAM_WRITE, BI_EXT_RAM_READ,
+    BI_MCP_TOOL, BI_MCP_TOGGLE, BI_MCP_ENABLED,
 } mmx_builtin_t;
 
 typedef struct {
@@ -233,6 +235,9 @@ static mmx_builtin_t lookup_builtin(const char *name) {
     if (strcmp(name, "ext_ram_info") == 0)     return BI_EXT_RAM_INFO;
     if (strcmp(name, "ext_ram_write") == 0)    return BI_EXT_RAM_WRITE;
     if (strcmp(name, "ext_ram_read") == 0)     return BI_EXT_RAM_READ;
+    if (strcmp(name, "mcp_tool") == 0)         return BI_MCP_TOOL;
+    if (strcmp(name, "mcp_toggle") == 0)       return BI_MCP_TOGGLE;
+    if (strcmp(name, "mcp_enabled") == 0)      return BI_MCP_ENABLED;
     return BI_NONE;
 }
 
@@ -771,6 +776,25 @@ static medomax_value_t exec_builtin(mmx_builtin_t bi, medomax_value_t *args, int
             if (got < 0) return medomax_val_string(arena, "", 0);
             buf[got] = '\0';
             return medomax_val_string(arena, buf, (size_t)got);
+        }
+        case BI_MCP_TOOL: {
+            if (argc < 3) return medomax_val_int(-1);
+            char name[MCP_TOOL_NAME_LEN], desc[MCP_TOOL_DESC_LEN], code[MCP_TOOL_CODE_LEN];
+            medomax_val_to_string(args[0], name, sizeof(name));
+            medomax_val_to_string(args[1], desc, sizeof(desc));
+            medomax_val_to_string(args[2], code, sizeof(code));
+            return medomax_val_int(mcp_reg_add(name, desc, code));
+        }
+        case BI_MCP_TOGGLE: {
+            if (argc < 2) return medomax_val_int(-1);
+            char name[MCP_TOOL_NAME_LEN]; medomax_val_to_string(args[0], name, sizeof(name));
+            bool on = (medomax_val_truthy(args[1]) != 0);
+            return medomax_val_int(mcp_reg_set_enabled(name, on));
+        }
+        case BI_MCP_ENABLED: {
+            if (argc < 1) return medomax_val_bool(false);
+            char name[MCP_TOOL_NAME_LEN]; medomax_val_to_string(args[0], name, sizeof(name));
+            return medomax_val_bool(mcp_reg_is_enabled(name));
         }
         default:
             return medomax_val_null();

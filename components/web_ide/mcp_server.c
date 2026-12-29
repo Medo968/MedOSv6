@@ -1,15 +1,17 @@
 /**
  * MedOS v6 — Lightweight MCP (Model Context Protocol) Server over Wi-Fi HTTP
- * Zero-heap JSON-RPC 2.0 dispatch for AI agents controlling ESP32 / robot nodes.
+ * Uses Ring 0 mcp_registry for default-ON built-ins, per-tool toggle, and
+ * custom dev-script tools defined right from Medo DSL / Medo Max.
  *
  * Endpoints:
- *   GET  /api/mcp/tools   -> Human/CLI-readable tool manifest JSON
+ *   GET  /api/mcp/tools   -> Currently enabled tools manifest JSON
  *   POST /mcp             -> MCP JSON-RPC 2.0 (initialize, tools/list, tools/call)
  *
  * Auth: X-API-Key header matching Web IDE API key.
  */
 
 #include "mcp_server.h"
+#include "mcp_registry.h"
 #include "kernel.h"
 #include "medo_mesh.h"
 #include "ext_ram.h"
@@ -19,22 +21,6 @@
 
 #define MCP_API_KEY "medos2024"
 #define MCP_MAX_BODY 1024
-
-static const char MCP_TOOLS_JSON[] =
-    "["
-    "{\"name\":\"sys_info\",\"description\":\"Get CPU, DRAM, SRAM, PSRAM, ext_ram, storage, and flash stats\","
-      "\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-    "{\"name\":\"exec_code\",\"description\":\"Run Medo DSL (.medo) code on the ESP32\","
-      "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"}},\"required\":[\"code\"]}},"
-    "{\"name\":\"pin_write\",\"description\":\"Write digital value (0 or 1) to an ESP32 GPIO\","
-      "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"pin\":{\"type\":\"integer\"},\"val\":{\"type\":\"integer\"}},\"required\":[\"pin\",\"val\"]}},"
-    "{\"name\":\"pin_read\",\"description\":\"Read digital value from an ESP32 GPIO\","
-      "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"pin\":{\"type\":\"integer\"}},\"required\":[\"pin\"]}},"
-    "{\"name\":\"mesh_trigger\",\"description\":\"Trigger an event on a MedoMesh peer/worker\","
-      "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"dst\":{\"type\":\"integer\"},\"event\":{\"type\":\"string\"},\"payload\":{\"type\":\"string\"}},\"required\":[\"dst\",\"event\"]}},"
-    "{\"name\":\"mesh_job\",\"description\":\"Submit a math/vision job (sum/avg/max/argmax/dot/conv3x3) to a worker (dst=0 picks least-loaded)\","
-      "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"dst\":{\"type\":\"integer\"},\"op\":{\"type\":\"string\"},\"payload\":{\"type\":\"string\"}},\"required\":[\"op\",\"payload\"]}}"
-    "]";
 
 static bool mcp_check_auth(httpd_req_t *req) {
     char key[32] = {0};
@@ -48,7 +34,6 @@ static void mcp_send_json(httpd_req_t *req, const char *json) {
     httpd_resp_sendstr(req, json);
 }
 
-/* Minimal zero-alloc JSON string field extractor */
 static bool json_get_str(const char *json, const char *key, char *out, size_t out_len) {
     if (!json || !key || !out || out_len == 0) return false;
     out[0] = '\0';
@@ -77,7 +62,6 @@ static bool json_get_str(const char *json, const char *key, char *out, size_t ou
     return true;
 }
 
-/* Minimal zero-alloc JSON integer field extractor */
 static bool json_get_int(const char *json, const char *key, int32_t *out) {
     if (!json || !key || !out) return false;
     char pat[40];
@@ -93,7 +77,6 @@ static bool json_get_int(const char *json, const char *key, int32_t *out) {
     return true;
 }
 
-/* Extract JSON-RPC id token (number or string) into out; defaults to "null" */
 static void json_get_id(const char *json, char *out, size_t out_len) {
     snprintf(out, out_len, "null");
     const char *p = strstr(json, "\"id\"");
@@ -134,7 +117,54 @@ static void json_escape(const char *src, char *dst, size_t dst_len) {
     dst[j] = '\0';
 }
 
+static const char *builtin_schema_for(const char *name) {
+    if (strcmp(name, "exec_code") == 0)
+        return "{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"}},\"required\":[\"code\"]}";
+    if (strcmp(name, "pin_write") == 0)
+        return "{\"type\":\"object\",\"properties\":{\"pin\":{\"type\":\"integer\"},\"val\":{\"type\":\"integer\"}},\"required\":[\"pin\",\"val\"]}";
+    if (strcmp(name, "pin_read") == 0)
+        return "{\"type\":\"object\",\"properties\":{\"pin\":{\"type\":\"integer\"}},\"required\":[\"pin\"]}";
+    if (strcmp(name, "mesh_trigger") == 0)
+        return "{\"type\":\"object\",\"properties\":{\"dst\":{\"type\":\"integer\"},\"event\":{\"type\":\"string\"},\"payload\":{\"type\":\"string\"}},\"required\":[\"dst\",\"event\"]}";
+    if (strcmp(name, "mesh_job") == 0)
+        return "{\"type\":\"object\",\"properties\":{\"dst\":{\"type\":\"integer\"},\"op\":{\"type\":\"string\"},\"payload\":{\"type\":\"string\"}},\"required\":[\"op\",\"payload\"]}";
+    if (strcmp(name, "sys_info") == 0 || strcmp(name, "read_memory_usage") == 0 || strcmp(name, "robot_stop") == 0)
+        return "{\"type\":\"object\",\"properties\":{}}";
+    /* Custom dev-script tool schema */
+    return "{\"type\":\"object\",\"properties\":{\"arg\":{\"type\":\"string\"}}}";
+}
+
+static void stream_enabled_tools_json(httpd_req_t *req) {
+    mcp_reg_init();
+    httpd_resp_send_chunk(req, "[", 1);
+    bool first = true;
+    int max_n = mcp_reg_count();
+    char item[280];
+    char esc_desc[140];
+    for (int i = 0; i < max_n; i++) {
+        const mcp_tool_entry_t *t = mcp_reg_get(i);
+        if (!t || !t->enabled) continue;
+        json_escape(t->desc, esc_desc, sizeof(esc_desc));
+        snprintf(item, sizeof(item),
+                 "%s{\"name\":\"%s\",\"description\":\"%s\",\"inputSchema\":%s}",
+                 first ? "" : ",", t->name, esc_desc, builtin_schema_for(t->name));
+        httpd_resp_send_chunk(req, item, HTTPD_RESP_USE_STRLEN);
+        first = false;
+    }
+    httpd_resp_send_chunk(req, "]", 1);
+}
+
 static void handle_tool_call(const char *body, const char *name, char *result_text, size_t rlen) {
+    const mcp_tool_entry_t *entry = mcp_reg_find(name);
+    if (!entry) {
+        snprintf(result_text, rlen, "error: unknown tool '%s'", name);
+        return;
+    }
+    if (!entry->enabled) {
+        snprintf(result_text, rlen, "error: tool '%s' is disabled", name);
+        return;
+    }
+
     const char *args = strstr(body, "\"arguments\"");
     if (!args) args = body;
 
@@ -150,6 +180,33 @@ static void handle_tool_call(const char *body, const char *name, char *result_te
                  (unsigned long)info.ram_free, (unsigned long)info.dram_free, (unsigned long)info.sram_free,
                  (unsigned long)info.psram_total, ext_ram_mode_name(), (unsigned long)ext_ram_total_bytes(),
                  (unsigned long)info.storage_free, (unsigned long)info.flash_size);
+        return;
+    }
+
+    if (strcmp(name, "read_memory_usage") == 0) {
+        medos_sys_info_t info;
+        memset(&info, 0, sizeof(info));
+        syscall_args_t sc = { .id = SYSCALL_SYS_INFO, .data_out = &info, .data_len = sizeof(info) };
+        medos_syscall(&sc);
+        snprintf(result_text, rlen,
+                 "ram_used=%lu/%lu dram_used=%lu/%lu sram_used=%lu/%lu psram_free=%lu ext_ram=%s:%lu",
+                 (unsigned long)info.ram_used, (unsigned long)info.ram_total,
+                 (unsigned long)info.dram_used, (unsigned long)info.dram_total,
+                 (unsigned long)info.sram_used, (unsigned long)info.sram_total,
+                 (unsigned long)info.psram_free, ext_ram_mode_name(), (unsigned long)ext_ram_total_bytes());
+        return;
+    }
+
+    if (strcmp(name, "robot_stop") == 0) {
+        /* Exact L298N pinout from MedOSv4/v6 medo_hw_libs.c */
+        static const uint32_t pins[6] = {27, 26, 25, 33, 14, 12};
+        for (int i = 0; i < 6; i++) {
+            syscall_args_t msc = { .id = SYSCALL_PIN_MODE, .arg0 = pins[i], .arg1 = 1 };
+            medos_syscall(&msc);
+            syscall_args_t wsc = { .id = SYSCALL_PIN_WRITE, .arg0 = pins[i], .arg1 = 0 };
+            medos_syscall(&wsc);
+        }
+        snprintf(result_text, rlen, "robot stopped (L298N pins LOW)");
         return;
     }
 
@@ -219,6 +276,22 @@ static void handle_tool_call(const char *body, const char *name, char *result_te
         return;
     }
 
+    /* Custom dev-script tool registered via mcp_tool(name, desc, code) */
+    if (!entry->is_builtin && entry->code[0]) {
+        char arg[96] = "";
+        json_get_str(args, "arg", arg, sizeof(arg));
+        char script[256];
+        if (arg[0]) {
+            snprintf(script, sizeof(script), "mcp_arg is \"%s\"\n%s", arg, entry->code);
+        } else {
+            snprintf(script, sizeof(script), "%s", entry->code);
+        }
+        char out[256] = {0};
+        esp_err_t err = medos_ring2_exec(script, out, sizeof(out));
+        snprintf(result_text, rlen, "%s", (err == ESP_OK) ? (out[0] ? out : "ok") : "error: custom tool failed");
+        return;
+    }
+
     snprintf(result_text, rlen, "error: unknown tool '%s'", name);
 }
 
@@ -228,7 +301,10 @@ esp_err_t mcp_handler_tools_get(httpd_req_t *req) {
         mcp_send_json(req, "{\"error\":\"unauthorized\"}");
         return ESP_OK;
     }
-    mcp_send_json(req, MCP_TOOLS_JSON);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    stream_enabled_tools_json(req);
+    httpd_resp_send_chunk(req, NULL, 0);
     return ESP_OK;
 }
 
@@ -278,7 +354,7 @@ esp_err_t mcp_handler_rpc_post(httpd_req_t *req) {
         char prefix[96];
         snprintf(prefix, sizeof(prefix), "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":", id);
         httpd_resp_send_chunk(req, prefix, HTTPD_RESP_USE_STRLEN);
-        httpd_resp_send_chunk(req, MCP_TOOLS_JSON, HTTPD_RESP_USE_STRLEN);
+        stream_enabled_tools_json(req);
         httpd_resp_send_chunk(req, "}}", HTTPD_RESP_USE_STRLEN);
         httpd_resp_send_chunk(req, NULL, 0);
         return ESP_OK;

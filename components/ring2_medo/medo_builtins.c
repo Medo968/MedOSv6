@@ -2,6 +2,7 @@
 #include "medo_stdlib.h"
 #include "medo_mesh.h"
 #include "ext_ram.h"
+#include "mcp_registry.h"
 #include "kernel.h"
 #include "driver/gpio.h"
 #include <string.h>
@@ -561,6 +562,25 @@ static medo_value_t builtin_ext_ram_read(medo_value_t *a, int n, medo_arena_t *a
     buf[got] = '\0';
     return medo_val_string(ar, buf, (size_t)got);
 }
+static medo_value_t builtin_mcp_tool(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 3) return medo_val_int(-1);
+    char name[MCP_TOOL_NAME_LEN], desc[MCP_TOOL_DESC_LEN], code[MCP_TOOL_CODE_LEN];
+    medo_val_to_string(a[0], name, sizeof(name));
+    medo_val_to_string(a[1], desc, sizeof(desc));
+    medo_val_to_string(a[2], code, sizeof(code));
+    return medo_val_int(mcp_reg_add(name, desc, code));
+}
+static medo_value_t builtin_mcp_toggle(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 2) return medo_val_int(-1);
+    char name[MCP_TOOL_NAME_LEN]; medo_val_to_string(a[0], name, sizeof(name));
+    bool on = (medo_val_truthy(a[1]) != 0);
+    return medo_val_int(mcp_reg_set_enabled(name, on));
+}
+static medo_value_t builtin_mcp_enabled(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 1) return medo_val_bool(false);
+    char name[MCP_TOOL_NAME_LEN]; medo_val_to_string(a[0], name, sizeof(name));
+    return medo_val_bool(mcp_reg_is_enabled(name));
+}
 
 typedef struct {
     const char *name;
@@ -648,6 +668,9 @@ static const builtin_entry builtins[] = {
     {"ext_ram_info",     builtin_ext_ram_info},
     {"ext_ram_write",    builtin_ext_ram_write},
     {"ext_ram_read",     builtin_ext_ram_read},
+    {"mcp_tool",         builtin_mcp_tool},
+    {"mcp_toggle",       builtin_mcp_toggle},
+    {"mcp_enabled",      builtin_mcp_enabled},
     {NULL, NULL}
 };
 
