@@ -579,7 +579,7 @@ int medo_mesh_handle_packet(const medo_mesh_pkt_t *pkt, const uint8_t *src_mac) 
                 if (s_funcs[i].used && strcmp(s_funcs[i].name, pkt->key) == 0 && s_funcs[i].cb) {
                     s_funcs[i].cb(pkt->val, res, sizeof(res));
                     char ret_key[MEDO_MESH_KEY_LEN];
-                    snprintf(ret_key, sizeof(ret_key), "ret_%s", pkt->key);
+                    snprintf(ret_key, sizeof(ret_key), "ret_%.15s", pkt->key);
                     kv_store_local(ret_key, res);
                     medo_mesh_pkt_t reply;
                     init_packet(&reply, MESH_MSG_FUNC_RET, pkt->src_id, ret_key, res);
@@ -599,7 +599,7 @@ int medo_mesh_handle_packet(const medo_mesh_pkt_t *pkt, const uint8_t *src_mac) 
                 }
             }
             char ev_key[MEDO_MESH_KEY_LEN];
-            snprintf(ev_key, sizeof(ev_key), "ev_%s", pkt->key);
+            snprintf(ev_key, sizeof(ev_key), "ev_%.16s", pkt->key);
             kv_store_local(ev_key, pkt->val);
             break;
         }
@@ -642,7 +642,7 @@ int medo_mesh_handle_packet(const medo_mesh_pkt_t *pkt, const uint8_t *src_mac) 
                 }
             }
             char rk[MEDO_MESH_KEY_LEN];
-            snprintf(rk, sizeof(rk), "job_%s", pkt->key);
+            snprintf(rk, sizeof(rk), "job_%.15s", pkt->key);
             kv_store_local(rk, res);
             medo_mesh_pkt_t reply;
             init_packet(&reply, MESH_MSG_JOB_RESULT, pkt->src_id, rk, res);

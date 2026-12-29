@@ -317,7 +317,7 @@ esp_err_t medos_fs_list_json(char *out_json, size_t out_len) {
     while ((entry = readdir(d)) != NULL) {
         if (entry->d_type != DT_REG) continue;
         char full_path[MEDOS_MAX_PATH + 32];
-        snprintf(full_path, sizeof(full_path), "/%s", entry->d_name);
+        snprintf(full_path, sizeof(full_path), "/%.158s", entry->d_name);
         int32_t sz = medos_fs_size(full_path);
         int avail = (int)(out_len - pos - 2);
         if (avail <= 0) break;

@@ -9,4 +9,5 @@ idf_component_register(
         medomax_jit.c
     INCLUDE_DIRS "."
     REQUIRES ring0_kernel ring2_medo
+    PRIV_REQUIRES esp_driver_gpio
 )

@@ -922,8 +922,12 @@ L_PRINT:
     DISPATCH();
 L_CALL_BUILTIN: {
     int argc = inst.aux;
-    medomax_value_t args[6];
-    for (int i = argc - 1; i >= 0; i--) args[i] = (sp > 0) ? stack[--sp] : medomax_val_null();
+    medomax_value_t args[8];
+    for (int i = argc - 1; i >= 0; i--) {
+        medomax_value_t v = (sp > 0) ? stack[--sp] : medomax_val_null();
+        if (i < 8) args[i] = v;
+    }
+    if (argc > 8) argc = 8;
     if (sp < MMX_STACK_SIZE) stack[sp++] = exec_builtin((mmx_builtin_t)inst.arg, args, argc, arena);
     DISPATCH();
 }
@@ -980,8 +984,12 @@ L_HALT:
                 break;
             case OP_CALL_BUILTIN: {
                 int argc = inst.aux;
-                medomax_value_t args[6];
-                for (int i = argc - 1; i >= 0; i--) args[i] = (sp > 0) ? stack[--sp] : medomax_val_null();
+                medomax_value_t args[8];
+                for (int i = argc - 1; i >= 0; i--) {
+                    medomax_value_t v = (sp > 0) ? stack[--sp] : medomax_val_null();
+                    if (i < 8) args[i] = v;
+                }
+                if (argc > 8) argc = 8;
                 if (sp < MMX_STACK_SIZE) stack[sp++] = exec_builtin((mmx_builtin_t)inst.arg, args, argc, arena);
                 break;
             }
