@@ -13,6 +13,7 @@
 #include "web_ide.h"
 #include "mcp_server.h"
 #include "web_ide_html.h"
+#include "web_desktop_html.h"
 #include "web_ide_compiler.h"
 #include "kernel.h"
 #include "native_loader.h"
@@ -180,6 +181,13 @@ static esp_err_t handler_root(httpd_req_t *req) {
     httpd_resp_set_type(req, "text/html");
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
     httpd_resp_send(req, (const char *)MEDOS_IDE_HTML_GZ, MEDOS_IDE_HTML_GZ_LEN);
+    return ESP_OK;
+}
+
+static esp_err_t handler_desktop(httpd_req_t *req) {
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    httpd_resp_send(req, (const char *)WEB_DESKTOP_HTML_GZ, WEB_DESKTOP_HTML_GZ_LEN);
     return ESP_OK;
 }
 
@@ -521,6 +529,7 @@ static esp_err_t handler_update(httpd_req_t *req) {
 /* ═══ ROUTING TABLE ═══ */
 static const httpd_uri_t routes[] = {
     { .uri = "/",                  .method = HTTP_GET,    .handler = handler_root          },
+    { .uri = "/desktop",           .method = HTTP_GET,    .handler = handler_desktop       },
     { .uri = "/medo_compile.js",   .method = HTTP_GET,    .handler = handler_compiler_js   },
     { .uri = "/api/files",         .method = HTTP_GET,    .handler = handler_files_get     },
     { .uri = "/api/file",          .method = HTTP_GET,    .handler = handler_file_get      },

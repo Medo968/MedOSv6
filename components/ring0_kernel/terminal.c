@@ -1,5 +1,6 @@
 #include "terminal.h"
 #include "kernel.h"
+#include "ext_ram.h"
 #include "medo_interpreter.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -62,6 +63,53 @@ void terminal_process_cmd(const char *cmd) {
         terminal_clear();
     } else if (strcmp(tokens[0], "reboot") == 0) {
         terminal_reboot();
+    } else if (strcmp(tokens[0], "free") == 0) {
+        medos_sys_info_t info; memset(&info, 0, sizeof(info));
+        syscall_args_t sc = { .id = SYSCALL_SYS_INFO, .data_out = &info, .data_len = sizeof(info) };
+        medos_syscall(&sc);
+        terminal_print("Heap : %lu/%lu B used (free %lu, min %lu, maxblk %lu)\n",
+                       (unsigned long)info.ram_used, (unsigned long)info.ram_total,
+                       (unsigned long)info.ram_free, (unsigned long)info.ram_min_free,
+                       (unsigned long)info.ram_largest_block);
+        terminal_print("DRAM : %lu/%lu B used (free %lu)\n",
+                       (unsigned long)info.dram_used, (unsigned long)info.dram_total,
+                       (unsigned long)info.dram_free);
+        terminal_print("SRAM : %lu/%lu B used (free %lu)\n",
+                       (unsigned long)info.sram_used, (unsigned long)info.sram_total,
+                       (unsigned long)info.sram_free);
+        terminal_print("PSRAM: %lu/%lu B free | ext_ram: %s:%lu\n",
+                       (unsigned long)info.psram_free, (unsigned long)info.psram_total,
+                       ext_ram_mode_name(), (unsigned long)ext_ram_total_bytes());
+    } else if (strcmp(tokens[0], "uptime") == 0) {
+        medos_sys_info_t info; memset(&info, 0, sizeof(info));
+        syscall_args_t sc = { .id = SYSCALL_SYS_INFO, .data_out = &info, .data_len = sizeof(info) };
+        medos_syscall(&sc);
+        uint32_t s = info.uptime_ms / 1000u;
+        terminal_print("up %lu:%02lu:%02lu (%lu ms)\n",
+                       (unsigned long)(s / 3600u), (unsigned long)((s % 3600u) / 60u),
+                       (unsigned long)(s % 60u), (unsigned long)info.uptime_ms);
+    } else if (strcmp(tokens[0], "df") == 0) {
+        medos_sys_info_t info; memset(&info, 0, sizeof(info));
+        syscall_args_t sc = { .id = SYSCALL_SYS_INFO, .data_out = &info, .data_len = sizeof(info) };
+        medos_syscall(&sc);
+        terminal_print("SPIFFS: %lu/%lu B used (free %lu B)\n",
+                       (unsigned long)info.storage_used, (unsigned long)info.storage_total,
+                       (unsigned long)info.storage_free);
+        terminal_print("Flash : %lu B (%lu MB)\n",
+                       (unsigned long)info.flash_size, (unsigned long)(info.flash_size / (1024u * 1024u)));
+    } else if (strcmp(tokens[0], "sysinfo") == 0) {
+        medos_sys_info_t info; memset(&info, 0, sizeof(info));
+        syscall_args_t sc = { .id = SYSCALL_SYS_INFO, .data_out = &info, .data_len = sizeof(info) };
+        medos_syscall(&sc);
+        terminal_print("MedOS v%s | %lu cores @ %lu MHz | up %lu s\n",
+                       MEDOS_VERSION_STR, (unsigned long)info.cores,
+                       (unsigned long)info.cpu_mhz, (unsigned long)(info.uptime_ms / 1000u));
+        terminal_print("DRAM free: %lu B | SRAM free: %lu B | SPIFFS free: %lu B\n",
+                       (unsigned long)info.dram_free, (unsigned long)info.sram_free,
+                       (unsigned long)info.storage_free);
+        terminal_print("ext_ram  : %s (%lu B) | Flash: %lu B\n",
+                       ext_ram_mode_name(), (unsigned long)ext_ram_total_bytes(),
+                       (unsigned long)info.flash_size);
     } else if (strcmp(tokens[0], "wifi") == 0) {
         if (argc >= 3) {
             if (wifi_set_sta_credentials(tokens[1], tokens[2]) == ESP_OK)
