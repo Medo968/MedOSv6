@@ -15,6 +15,7 @@
 #include "medomax_jit.h"
 #include "medo_stdlib.h"
 #include "medo_mesh.h"
+#include "ext_ram.h"
 #include "kernel.h"
 #include "driver/gpio.h"
 #include "esp_rom_sys.h"
@@ -88,6 +89,7 @@ typedef enum {
     BI_MESH_CALL, BI_MESH_TRIGGER, BI_MESH_PEERS, BI_MESH_NODE_ID,
     BI_MESH_RAM_ALLOC, BI_MESH_RAM_WRITE, BI_MESH_RAM_READ, BI_MESH_RAM_FREE,
     BI_MESH_JOB, BI_MESH_BEST_WORKER, BI_MESH_SET_PSK,
+    BI_EXT_RAM_INIT, BI_EXT_RAM_INFO, BI_EXT_RAM_WRITE, BI_EXT_RAM_READ,
 } mmx_builtin_t;
 
 typedef struct {
@@ -227,6 +229,10 @@ static mmx_builtin_t lookup_builtin(const char *name) {
     if (strcmp(name, "mesh_job") == 0)         return BI_MESH_JOB;
     if (strcmp(name, "mesh_best_worker") == 0) return BI_MESH_BEST_WORKER;
     if (strcmp(name, "mesh_set_psk") == 0)     return BI_MESH_SET_PSK;
+    if (strcmp(name, "ext_ram_init") == 0)     return BI_EXT_RAM_INIT;
+    if (strcmp(name, "ext_ram_info") == 0)     return BI_EXT_RAM_INFO;
+    if (strcmp(name, "ext_ram_write") == 0)    return BI_EXT_RAM_WRITE;
+    if (strcmp(name, "ext_ram_read") == 0)     return BI_EXT_RAM_READ;
     return BI_NONE;
 }
 
@@ -735,6 +741,36 @@ static medomax_value_t exec_builtin(mmx_builtin_t bi, medomax_value_t *args, int
             if (argc < 1) return medomax_val_int(medo_mesh_set_psk(""));
             char psk[33]; medomax_val_to_string(args[0], psk, sizeof(psk));
             return medomax_val_int(medo_mesh_set_psk(psk));
+        }
+        case BI_EXT_RAM_INIT: {
+            if (argc < 1) return medomax_val_int(-1);
+            char ms[16]; medomax_val_to_string(args[0], ms, sizeof(ms));
+            ext_ram_mode_t m = (strcmp(ms, "psram") == 0) ? EXT_RAM_PSRAM :
+                               (strcmp(ms, "fpga_spi") == 0) ? EXT_RAM_FPGA_SPI :
+                               (strcmp(ms, "fpga_uart") == 0) ? EXT_RAM_FPGA_UART : EXT_RAM_NONE;
+            int port = (argc >= 2) ? (int)medomax_val_as_int(args[1]) : 1;
+            return medomax_val_int(ext_ram_init(m, port));
+        }
+        case BI_EXT_RAM_INFO: {
+            char buf[48];
+            snprintf(buf, sizeof(buf), "%s:%lu", ext_ram_mode_name(), (unsigned long)ext_ram_total_bytes());
+            return medomax_val_string(arena, buf, strlen(buf));
+        }
+        case BI_EXT_RAM_WRITE: {
+            if (argc < 2) return medomax_val_int(-1);
+            char data[EXT_RAM_MAX_XFER + 1]; medomax_val_to_string(args[1], data, sizeof(data));
+            return medomax_val_int(ext_ram_write((uint32_t)medomax_val_as_int(args[0]), (const uint8_t *)data, (uint16_t)strlen(data)));
+        }
+        case BI_EXT_RAM_READ: {
+            if (argc < 2) return medomax_val_string(arena, "", 0);
+            int len = (int)medomax_val_as_int(args[1]);
+            if (len <= 0) return medomax_val_string(arena, "", 0);
+            if (len > (int)EXT_RAM_MAX_XFER) len = (int)EXT_RAM_MAX_XFER;
+            char buf[EXT_RAM_MAX_XFER + 1];
+            int got = ext_ram_read((uint32_t)medomax_val_as_int(args[0]), (uint8_t *)buf, (uint16_t)len);
+            if (got < 0) return medomax_val_string(arena, "", 0);
+            buf[got] = '\0';
+            return medomax_val_string(arena, buf, (size_t)got);
         }
         default:
             return medomax_val_null();

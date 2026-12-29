@@ -1,6 +1,7 @@
 #include "medo_builtins.h"
 #include "medo_stdlib.h"
 #include "medo_mesh.h"
+#include "ext_ram.h"
 #include "kernel.h"
 #include "driver/gpio.h"
 #include <string.h>
@@ -530,6 +531,36 @@ static medo_value_t builtin_mesh_set_psk(medo_value_t *a, int n, medo_arena_t *a
     char psk[33]; medo_val_to_string(a[0], psk, sizeof(psk));
     return medo_val_int(medo_mesh_set_psk(psk));
 }
+static medo_value_t builtin_ext_ram_init(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 1) return medo_val_int(-1);
+    char ms[16]; medo_val_to_string(a[0], ms, sizeof(ms));
+    ext_ram_mode_t m = (strcmp(ms, "psram") == 0) ? EXT_RAM_PSRAM :
+                       (strcmp(ms, "fpga_spi") == 0) ? EXT_RAM_FPGA_SPI :
+                       (strcmp(ms, "fpga_uart") == 0) ? EXT_RAM_FPGA_UART : EXT_RAM_NONE;
+    int port = (n >= 2) ? (int)medo_val_as_int(a[1]) : 1;
+    return medo_val_int(ext_ram_init(m, port));
+}
+static medo_value_t builtin_ext_ram_info(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)a; (void)n; char buf[48];
+    snprintf(buf, sizeof(buf), "%s:%lu", ext_ram_mode_name(), (unsigned long)ext_ram_total_bytes());
+    return medo_val_string(ar, buf, strlen(buf));
+}
+static medo_value_t builtin_ext_ram_write(medo_value_t *a, int n, medo_arena_t *ar) {
+    (void)ar; if (n < 2) return medo_val_int(-1);
+    char data[EXT_RAM_MAX_XFER + 1]; medo_val_to_string(a[1], data, sizeof(data));
+    return medo_val_int(ext_ram_write((uint32_t)medo_val_as_int(a[0]), (const uint8_t *)data, (uint16_t)strlen(data)));
+}
+static medo_value_t builtin_ext_ram_read(medo_value_t *a, int n, medo_arena_t *ar) {
+    if (n < 2) return medo_val_string(ar, "", 0);
+    int len = (int)medo_val_as_int(a[1]);
+    if (len <= 0) return medo_val_string(ar, "", 0);
+    if (len > (int)EXT_RAM_MAX_XFER) len = (int)EXT_RAM_MAX_XFER;
+    char buf[EXT_RAM_MAX_XFER + 1];
+    int got = ext_ram_read((uint32_t)medo_val_as_int(a[0]), (uint8_t *)buf, (uint16_t)len);
+    if (got < 0) return medo_val_string(ar, "", 0);
+    buf[got] = '\0';
+    return medo_val_string(ar, buf, (size_t)got);
+}
 
 typedef struct {
     const char *name;
@@ -613,6 +644,10 @@ static const builtin_entry builtins[] = {
     {"mesh_job",         builtin_mesh_job},
     {"mesh_best_worker", builtin_mesh_best_worker},
     {"mesh_set_psk",     builtin_mesh_set_psk},
+    {"ext_ram_init",     builtin_ext_ram_init},
+    {"ext_ram_info",     builtin_ext_ram_info},
+    {"ext_ram_write",    builtin_ext_ram_write},
+    {"ext_ram_read",     builtin_ext_ram_read},
     {NULL, NULL}
 };
 
