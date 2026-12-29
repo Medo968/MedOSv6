@@ -11,6 +11,7 @@
  */
 
 #include "web_ide.h"
+#include "mcp_server.h"
 #include "web_ide_html.h"
 #include "web_ide_compiler.h"
 #include "kernel.h"
@@ -532,12 +533,14 @@ static const httpd_uri_t routes[] = {
     { .uri = "/api/terminal/poll", .method = HTTP_GET,    .handler = handler_terminal_poll },
     { .uri = "/api/sysinfo",       .method = HTTP_GET,    .handler = handler_sysinfo       },
     { .uri = "/api/update",        .method = HTTP_POST,   .handler = handler_update        },
+    { .uri = "/api/mcp/tools",     .method = HTTP_GET,    .handler = mcp_handler_tools_get },
+    { .uri = "/mcp",               .method = HTTP_POST,   .handler = mcp_handler_rpc_post  },
 };
 
 /* ═══ PUBLIC API (reuses Ring 0 Wi-Fi) ═══ */
 esp_err_t web_ide_start(void) {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 16;
+    config.max_uri_handlers = 20;
     config.stack_size = 6144;
     config.max_open_sockets = 4;
 
