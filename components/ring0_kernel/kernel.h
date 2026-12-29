@@ -103,7 +103,31 @@ typedef enum {
     SYSCALL_LOG          = 0x0E,
     SYSCALL_UART_READ    = 0x0F,
     SYSCALL_CPU_INFO     = 0x10,
+    SYSCALL_SYS_INFO     = 0x11,
 } syscall_id_t;
+
+typedef struct {
+    uint32_t cpu_mhz;
+    uint32_t cores;
+    uint32_t uptime_ms;
+    uint32_t ram_used;
+    uint32_t ram_free;
+    uint32_t ram_total;
+    uint32_t ram_min_free;
+    uint32_t ram_largest_block;
+    uint32_t dram_used;
+    uint32_t dram_free;
+    uint32_t dram_total;
+    uint32_t sram_used;
+    uint32_t sram_free;
+    uint32_t sram_total;
+    uint32_t psram_free;
+    uint32_t psram_total;
+    uint32_t storage_used;
+    uint32_t storage_free;
+    uint32_t storage_total;
+    uint32_t flash_size;
+} medos_sys_info_t;
 
 typedef struct {
     syscall_id_t id;

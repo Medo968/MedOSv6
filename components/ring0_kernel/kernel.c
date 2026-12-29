@@ -12,6 +12,7 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_spiffs.h"
+#include "esp_flash.h"
 #include "esp_timer.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
@@ -560,6 +561,40 @@ int32_t medos_syscall(syscall_args_t *args) {
                 out[1] = portNUM_PROCESSORS;
             }
             return 0;
+        }
+        case SYSCALL_SYS_INFO: {
+            if (args->data_out && args->data_len >= sizeof(medos_sys_info_t)) {
+                medos_sys_info_t *info = (medos_sys_info_t *)args->data_out;
+                memset(info, 0, sizeof(*info));
+                info->cpu_mhz           = esp_clk_cpu_freq() / 1000000U;
+                info->cores             = portNUM_PROCESSORS;
+                info->uptime_ms         = (uint32_t)(esp_timer_get_time() / 1000ULL);
+                info->ram_used          = medos_mem_used();
+                info->ram_free          = medos_mem_free();
+                info->ram_total         = info->ram_used + info->ram_free;
+                info->ram_min_free      = esp_get_minimum_free_heap_size();
+                info->ram_largest_block = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
+                info->dram_free         = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+                info->dram_total        = (uint32_t)heap_caps_get_total_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+                info->dram_used         = (info->dram_total > info->dram_free) ? (info->dram_total - info->dram_free) : 0;
+                info->sram_free         = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+                info->sram_total        = (uint32_t)heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
+                info->sram_used         = (info->sram_total > info->sram_free) ? (info->sram_total - info->sram_free) : 0;
+                info->psram_free        = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+                info->psram_total       = (uint32_t)heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+                size_t fs_total = 0, fs_used = 0;
+                if (esp_spiffs_info(MEDOS_FS_LABEL, &fs_total, &fs_used) == ESP_OK) {
+                    info->storage_total = (uint32_t)fs_total;
+                    info->storage_used  = (uint32_t)fs_used;
+                    info->storage_free  = (fs_total > fs_used) ? (uint32_t)(fs_total - fs_used) : 0;
+                }
+                uint32_t flash_sz = 0;
+                if (esp_flash_get_size(NULL, &flash_sz) == ESP_OK) {
+                    info->flash_size = flash_sz;
+                }
+                return 0;
+            }
+            return -1;
         }
 
         /* ── File System ── */

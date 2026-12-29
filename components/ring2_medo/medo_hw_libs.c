@@ -60,16 +60,31 @@ medo_value_t medo_hw_use(const char *libname, medo_node_list_t *fields,
         }
     }
     else if (strcmp(libname, "specs") == 0) {
-        uint32_t cpu_info[2] = {0,0};
-        syscall_args_t sc = { .id = SYSCALL_CPU_INFO, .data_out = cpu_info, .data_len = sizeof(cpu_info) };
-        medos_syscall(&sc);
-        medo_object_set(arena, obj, "cpu_mhz", medo_val_int(cpu_info[0]));
-        medo_object_set(arena, obj, "cores", medo_val_int(cpu_info[1]));
-        uint32_t mem_info[2] = {0,0};
-        syscall_args_t sc2 = { .id = SYSCALL_MEM_INFO, .data_out = mem_info, .data_len = sizeof(mem_info) };
-        medos_syscall(&sc2);
-        medo_object_set(arena, obj, "ram_used", medo_val_int(mem_info[0]));
-        medo_object_set(arena, obj, "ram_free", medo_val_int(mem_info[1]));
+        medos_sys_info_t info;
+        memset(&info, 0, sizeof(info));
+        syscall_args_t sc = { .id = SYSCALL_SYS_INFO, .data_out = &info, .data_len = sizeof(info) };
+        if (medos_syscall(&sc) == 0) {
+            medo_object_set(arena, obj, "cpu_mhz",           medo_val_int((int32_t)info.cpu_mhz));
+            medo_object_set(arena, obj, "cores",             medo_val_int((int32_t)info.cores));
+            medo_object_set(arena, obj, "uptime_ms",         medo_val_int((int32_t)info.uptime_ms));
+            medo_object_set(arena, obj, "ram_used",          medo_val_int((int32_t)info.ram_used));
+            medo_object_set(arena, obj, "ram_free",          medo_val_int((int32_t)info.ram_free));
+            medo_object_set(arena, obj, "ram_total",         medo_val_int((int32_t)info.ram_total));
+            medo_object_set(arena, obj, "ram_min_free",      medo_val_int((int32_t)info.ram_min_free));
+            medo_object_set(arena, obj, "ram_largest_block", medo_val_int((int32_t)info.ram_largest_block));
+            medo_object_set(arena, obj, "dram_used",         medo_val_int((int32_t)info.dram_used));
+            medo_object_set(arena, obj, "dram_free",         medo_val_int((int32_t)info.dram_free));
+            medo_object_set(arena, obj, "dram_total",        medo_val_int((int32_t)info.dram_total));
+            medo_object_set(arena, obj, "sram_used",         medo_val_int((int32_t)info.sram_used));
+            medo_object_set(arena, obj, "sram_free",         medo_val_int((int32_t)info.sram_free));
+            medo_object_set(arena, obj, "sram_total",        medo_val_int((int32_t)info.sram_total));
+            medo_object_set(arena, obj, "psram_free",        medo_val_int((int32_t)info.psram_free));
+            medo_object_set(arena, obj, "psram_total",       medo_val_int((int32_t)info.psram_total));
+            medo_object_set(arena, obj, "storage_used",      medo_val_int((int32_t)info.storage_used));
+            medo_object_set(arena, obj, "storage_free",      medo_val_int((int32_t)info.storage_free));
+            medo_object_set(arena, obj, "storage_total",     medo_val_int((int32_t)info.storage_total));
+            medo_object_set(arena, obj, "flash_size",        medo_val_int((int32_t)info.flash_size));
+        }
     }
 
     env_set(env, libname, objval, arena);
