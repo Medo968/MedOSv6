@@ -148,4 +148,29 @@ int main(void) {
 & $gcc -Wall -Wextra -Werror -I "$root\components\ring0_kernel" "$tmp\test_robotics.c" "$root\components\ring0_kernel\robotics_core.c" -lm -o "$tmp\test_robotics.exe"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & "$tmp\test_robotics.exe"
+
+# Test 4: mpu6050_parse_raw (pure C burst parser + bias subtraction)
+@'
+#include <stdio.h>
+#include <math.h>
+#include <assert.h>
+#include "robotics_hw.h"
+int main(void) {
+    /* az = 16384 (1.0g), temp = 0 (36.53C), gz = 131 (1.0 dps) */
+    uint8_t raw[14] = { 0,0, 0,0, 0x40,0x00, 0,0, 0,0, 0,0, 0x00,0x83 };
+    robotics_cal_t cal; robotics_cal_default(&cal);
+    cal.imu_gz_bias = 0.25f;
+    mpu6050_sample_t s;
+    mpu6050_parse_raw(raw, &cal, &s);
+    assert(fabsf(s.az_g - 1.0f) < 0.001f);
+    assert(fabsf(s.temp_c - 36.53f) < 0.01f);
+    assert(fabsf(s.gz_dps - 0.75f) < 0.001f);
+    printf("PASS: robotics_hw (mpu6050_parse_raw)\n");
+    return 0;
+}
+'@ | Set-Content -Path "$tmp\test_hw.c"
+
+& $gcc -Wall -Wextra -Werror -I "$root\components\ring0_kernel" "$tmp\test_hw.c" "$root\components\ring0_kernel\robotics_core.c" "$root\components\ring0_kernel\robotics_hw.c" -lm -o "$tmp\test_hw.exe"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& "$tmp\test_hw.exe"
 Write-Host "ALL MEDOSV6 HOST TESTS PASSED!"

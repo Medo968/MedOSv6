@@ -1,0 +1,21 @@
+# MedOS v6 — Reference Differential-Drive Rover Behavior (Medo DSL)
+# High-level supervisory script only. Keep fast PID loops in C (robotics_core.h).
+# Always wire external 10k pull-downs on L298N pins 27, 26, 25, 33, 14, 12.
+
+print("MedOS v6 diff-drive rover online")
+let info = sys_info()
+print("Sys:", info)
+
+# Enable supervisory MCP stop tool explicitly (mutating tools default OFF)
+mcp_toggle("robot_stop", true)
+mcp_tool("rover_status", "Return basic rover ready status", "sys_info")
+
+# Safe idle state on startup: drive all L298N pins LOW
+pin_write(27, 0)
+pin_write(26, 0)
+pin_write(25, 0)
+pin_write(33, 0)
+pin_write(14, 0)
+pin_write(12, 0)
+
+print("Ready for supervisory commands (MCP RTT 10-50 ms — not for closed-loop PID)")

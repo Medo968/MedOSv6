@@ -146,4 +146,29 @@ EOF
     "$TMP/test_robotics.c" "$ROOT/components/ring0_kernel/robotics_core.c" \
     -lm -o "$TMP/test_robotics"
 "$TMP/test_robotics"
+
+# Test 4: mpu6050_parse_raw
+cat > "$TMP/test_hw.c" << 'EOF'
+#include <stdio.h>
+#include <math.h>
+#include <assert.h>
+#include "robotics_hw.h"
+int main(void) {
+    uint8_t raw[14] = { 0,0, 0,0, 0x40,0x00, 0,0, 0,0, 0,0, 0x00,0x83 };
+    robotics_cal_t cal; robotics_cal_default(&cal);
+    cal.imu_gz_bias = 0.25f;
+    mpu6050_sample_t s;
+    mpu6050_parse_raw(raw, &cal, &s);
+    assert(fabsf(s.az_g - 1.0f) < 0.001f);
+    assert(fabsf(s.temp_c - 36.53f) < 0.01f);
+    assert(fabsf(s.gz_dps - 0.75f) < 0.001f);
+    printf("PASS: robotics_hw (mpu6050_parse_raw)\n");
+    return 0;
+}
+EOF
+
+"$CC" -Wall -Wextra -Werror -I "$ROOT/components/ring0_kernel" \
+    "$TMP/test_hw.c" "$ROOT/components/ring0_kernel/robotics_core.c" "$ROOT/components/ring0_kernel/robotics_hw.c" \
+    -lm -o "$TMP/test_hw"
+"$TMP/test_hw"
 echo "ALL MEDOSV6 HOST TESTS PASSED!"
