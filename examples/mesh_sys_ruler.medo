@@ -1,0 +1,13 @@
+a7a MedOS v6 Example: Dedicated System Ruler offloading a math job
+
+mesh_init("sys_ruler", 0)
+mesh_mode("both")
+mesh_set_psk("change_me_cluster_key")
+
+w is mesh_best_worker()
+mesh_ram_alloc(w, "tile0", 256)
+mesh_ram_write(w, "tile0", "1,2,3|10,20,30")
+mesh_job(w, "dot", "tile0")
+
+a7a Dynamically switch role at runtime if needed
+a7a mesh_set_role("peer")

@@ -89,6 +89,7 @@ int      medo_mesh_init(medo_mesh_role_t role, uint8_t node_id);
 int      medo_mesh_set_transport(medo_mesh_transport_t transport);
 int      medo_mesh_set_uart(int uart_port);
 int      medo_mesh_set_psk(const char *psk);
+int      medo_mesh_set_role(medo_mesh_role_t role);
 uint8_t  medo_mesh_get_node_id(void);
 int      medo_mesh_get_role(void);
 int      medo_mesh_peer_count(void);

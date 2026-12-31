@@ -52,12 +52,18 @@ void app_main(void) {
     /* ── Ring 0: Kernel (owns NVS, SPIFFS, Wi-Fi AP+STA, terminal) ── */
     ESP_ERROR_CHECK(medos_kernel_init());
 
+    /* Confirm OTA image once core kernel boots cleanly so bad user scripts don't trigger rollback */
+    ota_confirm_valid();
+
     /* ── Register Ring 2 runtimes ── */
     medos_ring2_register(RING2_RUNTIME_MEDO, &medo_ops);
     medos_ring2_register(RING2_RUNTIME_MEDO_MAX, &medomax_ops);
 
-    /* ── Web IDE HTTP server (reuses Ring 0 Wi-Fi — no double init) ── */
-    ESP_ERROR_CHECK(web_ide_start());
+    /* ── Web IDE HTTP server (graceful error handling — keep serial shell alive) ── */
+    esp_err_t web_err = web_ide_start();
+    if (web_err != ESP_OK) {
+        ESP_LOGE(TAG, "Web IDE failed to start (%s); continuing with serial shell.", esp_err_to_name(web_err));
+    }
 
     /* ── Load Ring 1 builtins metadata ── */
     medos_load_ring1();
@@ -73,11 +79,8 @@ void app_main(void) {
         }
     }
 
-    /* Confirm OTA image only after kernel, Web IDE, and Ring 2 started cleanly */
-    ota_confirm_valid();
-
     ESP_LOGI(TAG, "MedOS v%s ready. Free heap: %lu B", MEDOS_VERSION_STR, (unsigned long)medos_mem_free());
-    ESP_LOGI(TAG, "AP: medo_esp / 12345678  IDE: http://192.168.4.1");
+    ESP_LOGI(TAG, "Default AP: medo_esp (change default password in wifi_sta_ap.c before field use)");
 
     while (1) {
         medos_kernel_tick();

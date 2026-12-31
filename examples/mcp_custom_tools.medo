@@ -1,0 +1,12 @@
+a7a MedOS v6 Example: Custom AI MCP tools and default-ON toggles
+
+a7a Disable a built-in tool if you don't want AI agents calling it
+mcp_toggle("read_memory_usage", false)
+
+a7a Register custom tools (default ON)
+mcp_tool("led_on", "Turn onboard LED on", "pin_write(2, 1)")
+mcp_tool("led_off", "Turn onboard LED off", "pin_write(2, 0)")
+mcp_tool("say_hi", "Echo message from AI", "tal3(mcp_arg)")
+
+tal3("read_memory_usage enabled: " + mcp_enabled("read_memory_usage"))
+tal3("led_on enabled: " + mcp_enabled("led_on"))

@@ -1,0 +1,7 @@
+a7a MedOS v6 Example: Native PSRAM or FPGA-bridged DDR2/DDR3 RAM
+
+a7a Switch to "psram" for ESP32-WROVER or "fpga_spi" for SPI FPGA bridge
+ext_ram_init("fpga_uart", 1)
+tal3("ext_ram=" + ext_ram_info())
+ext_ram_write(0, "hello_ddr3")
+tal3(ext_ram_read(0, 10))

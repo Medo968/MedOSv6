@@ -424,6 +424,14 @@ int medo_mesh_set_uart(int uart_port) {
     return 0;
 }
 
+int medo_mesh_set_role(medo_mesh_role_t role) {
+    s_role = role;
+    if (s_inited) {
+        medo_mesh_ping(MEDO_MESH_BROADCAST);
+    }
+    return 0;
+}
+
 uint8_t medo_mesh_get_node_id(void) { return s_node_id; }
 int     medo_mesh_get_role(void)    { return (int)s_role; }
 

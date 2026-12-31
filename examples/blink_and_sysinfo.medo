@@ -1,0 +1,13 @@
+a7a MedOS v6 Example: Inspect system resources and blink GPIO 2
+
+use specs
+tal3("CPU cores: " + specs.cores + " @ " + specs.cpu_mhz + " MHz")
+tal3("DRAM free: " + specs.dram_free + " B")
+tal3("SRAM free: " + specs.sram_free + " B")
+tal3("SPIFFS free: " + specs.storage_free + " B")
+tal3("Flash size: " + specs.flash_size + " B")
+
+pin_mode(2, "out")
+pin_write(2, 1)
+wait(300)
+pin_write(2, 0)
