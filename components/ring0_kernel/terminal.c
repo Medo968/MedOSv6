@@ -239,6 +239,9 @@ void terminal_reboot(void) {
 void terminal_show_wifi(void) {
     char ip[16];
     wifi_get_ip(ip, sizeof(ip));
-    terminal_print("AP: medo_esp / 12345678 @ 192.168.4.1\n");
+#ifndef MEDOS_AP_SSID
+#define MEDOS_AP_SSID "medo_esp"
+#endif
+    terminal_print("AP: %s @ 192.168.4.1\n", MEDOS_AP_SSID);
     terminal_print("STA: %s (%s)\n", ip, wifi_sta_connected() ? "connected" : "disconnected");
 }

@@ -37,7 +37,10 @@
 static const char *TAG = "MedOS/WebIDE";
 static httpd_handle_t s_server = NULL;
 
-#define API_KEY "medos2024"
+#ifndef MEDOS_API_KEY
+#define MEDOS_API_KEY "medos2024"
+#endif
+#define API_KEY MEDOS_API_KEY
 
 /* ─── Script worker task (keeps HTTP server responsive & allows /api/stop) ─── */
 typedef struct {

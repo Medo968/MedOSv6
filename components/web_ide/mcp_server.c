@@ -19,7 +19,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define MCP_API_KEY "medos2024"
+#ifndef MEDOS_API_KEY
+#define MEDOS_API_KEY "medos2024"
+#endif
+#define MCP_API_KEY MEDOS_API_KEY
 #define MCP_MAX_BODY 1024
 
 static bool mcp_check_auth(httpd_req_t *req) {

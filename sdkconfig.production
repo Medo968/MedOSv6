@@ -1,0 +1,18 @@
+# MedOS v6 — Production Security Overlay
+# Usage:
+#   idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.production" build
+#
+# Note: Enabling HTTPS OTA + mbedTLS root certs and runtime assertions
+# increases flash and heap usage on classic ESP32 (4 MB flash / 320 KB DRAM).
+
+# ─── Transport security (disable plaintext HTTP OTA) ───
+CONFIG_ESP_OTA_ALLOW_HTTP=n
+CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS=y
+
+# ─── Runtime checks & compiler strictness ───
+CONFIG_OPTIMIZATION_ASSERTIONS_DISABLED=n
+CONFIG_OPTIMIZATION_ASSERTIONS_ENABLED=y
+CONFIG_COMPILER_WARN_STRICT=y
+
+# ─── Extra sockets for concurrent Web IDE + MCP + terminal ───
+CONFIG_LWIP_MAX_SOCKETS=12

@@ -80,8 +80,15 @@ esp_err_t medos_kernel_init(void) {
 
     ESP_LOGI(TAG, "Boot #%lu", (unsigned long)s_kernel.boot_count);
 
-    /* Single authoritative Wi-Fi init (AP+STA, non-blocking) */
-    wifi_init_dual("medo_esp", "12345678", NULL, NULL);
+    /* Single authoritative Wi-Fi init (AP+STA, non-blocking).
+     * Override defaults at build time with -DMEDOS_AP_SSID / -DMEDOS_AP_PASS. */
+#ifndef MEDOS_AP_SSID
+#define MEDOS_AP_SSID "medo_esp"
+#endif
+#ifndef MEDOS_AP_PASS
+#define MEDOS_AP_PASS "12345678"
+#endif
+    wifi_init_dual(MEDOS_AP_SSID, MEDOS_AP_PASS, NULL, NULL);
     terminal_init();
 
     s_kernel.active_runtime = RING2_RUNTIME_NONE;

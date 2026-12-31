@@ -23,6 +23,12 @@ int main(void) {
     mcp_reg_init();
     assert(mcp_reg_is_enabled("sys_info") == true);
     assert(mcp_reg_is_enabled("read_memory_usage") == true);
+    assert(mcp_reg_is_enabled("pin_read") == true);
+    assert(mcp_reg_is_enabled("exec_code") == false);
+    assert(mcp_reg_is_enabled("pin_write") == false);
+    assert(mcp_reg_is_enabled("robot_stop") == false);
+    assert(mcp_reg_set_enabled("pin_write", true) == 0);
+    assert(mcp_reg_is_enabled("pin_write") == true);
     assert(mcp_reg_set_enabled("read_memory_usage", false) == 0);
     assert(mcp_reg_is_enabled("read_memory_usage") == false);
     assert(mcp_reg_add("blink_led", "Blink GPIO 2", "pin_write(2, 1)") == 0);
