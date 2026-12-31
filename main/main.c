@@ -8,6 +8,7 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "kernel.h"
+#include "robotics_core.h"
 #include "web_ide.h"
 #include "medo_interpreter.h"
 #include "medomax_interpreter.h"
@@ -47,6 +48,9 @@ static void ota_confirm_valid(void) {
 }
 
 void app_main(void) {
+    /* First instruction: force L298N motor pins LOW before any slow init */
+    robotics_safe_stop();
+
     ESP_LOGI(TAG, "MedOS v%s booting (AP+STA, dual-OTA, low-RAM)...", MEDOS_VERSION_STR);
 
     /* ── Ring 0: Kernel (owns NVS, SPIFFS, Wi-Fi AP+STA, terminal) ── */

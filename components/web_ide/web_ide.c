@@ -16,6 +16,7 @@
 #include "web_desktop_html.h"
 #include "web_ide_compiler.h"
 #include "kernel.h"
+#include "robotics_core.h"
 #include "native_loader.h"
 #include "terminal.h"
 #include "medo_interpreter.h"
@@ -492,6 +493,9 @@ static esp_err_t handler_update(httpd_req_t *req) {
 
     uint8_t *chunk = (uint8_t *)medos_malloc(4096, "ota_chunk");
     if (!chunk) { send_err(req, "oom"); return ESP_OK; }
+
+    /* Put motors in safe state before OTA flash erase/write stalls both cores */
+    robotics_estop(ROBOT_FLAG_OTA_STOP);
 
     esp_ota_handle_t handle;
     esp_err_t err = esp_ota_begin(partition, OTA_SIZE_UNKNOWN, &handle);

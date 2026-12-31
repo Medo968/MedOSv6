@@ -80,4 +80,70 @@ EOF
     "$TMP/test_mesh.c" "$ROOT/components/ring0_kernel/medo_mesh.c" \
     -o "$TMP/test_mesh"
 "$TMP/test_mesh"
+
+# Test 3: robotics_core (PID, E-stop/deadman, jitter profiler, IMU fusion, Kalman, odom, blackbox)
+cat > "$TMP/test_robotics.c" << 'EOF'
+#include <stdio.h>
+#include <math.h>
+#include <assert.h>
+#include "robotics_core.h"
+int main(void) {
+    robotics_estop_clear();
+    assert(!robotics_is_estopped());
+    robotics_deadman_set_timeout(100);
+    robotics_feed_watchdog(10);
+    assert(!robotics_watchdog_check(50));
+    assert(robotics_watchdog_check(120));
+    assert(robotics_is_estopped());
+    assert((robotics_estop_flags() & ROBOT_FLAG_DEADMAN) != 0);
+
+    robotics_pid_t pid;
+    robotics_pid_init(&pid, 2.0f, 0.5f, 0.1f, -10.0f, 10.0f, 0.2f);
+    assert(robotics_pid_step(&pid, 5.0f, 0.0f, 0.01f) == 0.0f);
+    robotics_estop_clear();
+    float out = robotics_pid_step(&pid, 5.0f, 0.0f, 0.01f);
+    assert(out > 9.9f && out <= 10.0f);
+
+    robotics_jitter_t j;
+    robotics_jitter_init(&j, 5000);
+    robotics_jitter_record(&j, 4800);
+    robotics_jitter_record(&j, 5200);
+    assert(j.samples == 2 && j.missed == 1 && j.min_us == 4800 && j.max_us == 5200);
+    assert(robotics_jitter_avg_us(&j) == 5000);
+
+    robotics_comp_filter_t cf;
+    robotics_comp_init(&cf, 0.9f);
+    robotics_comp_update(&cf, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.01f);
+    assert(fabsf(cf.roll_deg) < 0.01f && fabsf(cf.pitch_deg) < 0.01f);
+
+    robotics_kalman1d_t kf;
+    robotics_kalman1d_init(&kf, 0.0f, 1.0f, 0.01f, 0.1f);
+    float est = robotics_kalman1d_update(&kf, 10.0f);
+    assert(est > 5.0f && est < 10.0f);
+
+    robotics_cal_t cal;
+    robotics_odom_t odom;
+    robotics_cal_default(&cal);
+    robotics_odom_reset(&odom);
+    robotics_odom_update(&odom, 1000, 1000, &cal);
+    assert(fabsf(odom.x_m - 1.0f) < 0.001f && fabsf(odom.y_m) < 0.001f);
+
+    robotics_blackbox_t bb;
+    robotics_bb_init(&bb);
+    for (uint32_t i = 0; i < 20; i++) {
+        robotics_bb_push(&bb, i, 1.0f, 0.5f, 0.25f, 0);
+    }
+    assert(bb.count == ROBOT_BLACKBOX_CAP);
+    assert(robotics_bb_get(&bb, 0)->ts_ms == 4);
+    assert(robotics_bb_get(&bb, ROBOT_BLACKBOX_CAP - 1)->ts_ms == 19);
+
+    printf("PASS: robotics_core\n");
+    return 0;
+}
+EOF
+
+"$CC" -Wall -Wextra -Werror -I "$ROOT/components/ring0_kernel" \
+    "$TMP/test_robotics.c" "$ROOT/components/ring0_kernel/robotics_core.c" \
+    -lm -o "$TMP/test_robotics"
+"$TMP/test_robotics"
 echo "ALL MEDOSV6 HOST TESTS PASSED!"
