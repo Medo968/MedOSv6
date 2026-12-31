@@ -32,48 +32,74 @@ void mpu6050_parse_raw(const uint8_t buf[14], const robotics_cal_t *cal, mpu6050
 }
 
 #ifdef ESP_PLATFORM
-#include "driver/pcnt.h"
+#include "driver/pulse_cnt.h"
 #include "driver/i2c.h"
 #include "nvs_flash.h"
 #include "nvs.h"
 
-static bool s_enc_inited = false;
+static pcnt_unit_handle_t s_pcnt_left  = NULL;
+static pcnt_unit_handle_t s_pcnt_right = NULL;
 
-static void init_pcnt_unit(pcnt_unit_t unit, int pin_a, int pin_b) {
-    pcnt_config_t cfg = {
-        .pulse_gpio_num = pin_a,
-        .ctrl_gpio_num  = pin_b,
-        .channel        = PCNT_CHANNEL_0,
-        .unit           = unit,
-        .pos_mode       = PCNT_COUNT_INC,
-        .neg_mode       = PCNT_COUNT_DEC,
-        .lctrl_mode     = PCNT_MODE_REVERSE,
-        .hctrl_mode     = PCNT_MODE_KEEP,
-        .counter_h_lim  = 32767,
-        .counter_l_lim  = -32768,
+static int init_pcnt_unit(pcnt_unit_handle_t *out_unit, int pin_a, int pin_b) {
+    pcnt_unit_config_t unit_cfg = {
+        .high_limit = 32767,
+        .low_limit  = -32768,
     };
-    pcnt_unit_config(&cfg);
-    pcnt_set_filter_value(unit, 100);
-    pcnt_filter_enable(unit);
-    pcnt_counter_pause(unit);
-    pcnt_counter_clear(unit);
-    pcnt_counter_resume(unit);
+    pcnt_unit_handle_t unit = NULL;
+    if (pcnt_new_unit(&unit_cfg, &unit) != ESP_OK) return -1;
+
+    pcnt_glitch_filter_config_t filter_cfg = {
+        .max_glitch_ns = 1250, /* ~100 cycles @ 80 MHz APB */
+    };
+    pcnt_unit_set_glitch_filter(unit, &filter_cfg);
+
+    pcnt_chan_config_t chan_cfg = {
+        .edge_gpio_num  = pin_a,
+        .level_gpio_num = pin_b,
+    };
+    pcnt_channel_handle_t chan = NULL;
+    if (pcnt_new_channel(unit, &chan_cfg, &chan) != ESP_OK) {
+        pcnt_del_unit(unit);
+        return -1;
+    }
+
+    pcnt_channel_set_edge_action(chan,
+                                 PCNT_CHANNEL_EDGE_ACTION_INCREASE,
+                                 PCNT_CHANNEL_EDGE_ACTION_DECREASE);
+    pcnt_channel_set_level_action(chan,
+                                  PCNT_CHANNEL_LEVEL_ACTION_KEEP,
+                                  PCNT_CHANNEL_LEVEL_ACTION_INVERSE);
+
+    if (pcnt_unit_enable(unit) != ESP_OK) {
+        pcnt_del_unit(unit);
+        return -1;
+    }
+    pcnt_unit_clear_count(unit);
+    pcnt_unit_start(unit);
+    *out_unit = unit;
+    return 0;
 }
 
 int robotics_encoder_init(int left_a, int left_b, int right_a, int right_b) {
-    init_pcnt_unit(PCNT_UNIT_0, left_a, left_b);
-    init_pcnt_unit(PCNT_UNIT_1, right_a, right_b);
-    s_enc_inited = true;
+    if (s_pcnt_left)  { pcnt_unit_disable(s_pcnt_left);  pcnt_del_unit(s_pcnt_left);  s_pcnt_left  = NULL; }
+    if (s_pcnt_right) { pcnt_unit_disable(s_pcnt_right); pcnt_del_unit(s_pcnt_right); s_pcnt_right = NULL; }
+    if (init_pcnt_unit(&s_pcnt_left,  left_a,  left_b)  != 0) return -1;
+    if (init_pcnt_unit(&s_pcnt_right, right_a, right_b) != 0) {
+        pcnt_unit_disable(s_pcnt_left);
+        pcnt_del_unit(s_pcnt_left);
+        s_pcnt_left = NULL;
+        return -1;
+    }
     return 0;
 }
 
 int robotics_encoder_read_deltas(int32_t *d_left, int32_t *d_right) {
-    if (!s_enc_inited) return -1;
-    int16_t l = 0, r = 0;
-    pcnt_get_counter_value(PCNT_UNIT_0, &l);
-    pcnt_get_counter_value(PCNT_UNIT_1, &r);
-    pcnt_counter_clear(PCNT_UNIT_0);
-    pcnt_counter_clear(PCNT_UNIT_1);
+    if (!s_pcnt_left || !s_pcnt_right) return -1;
+    int l = 0, r = 0;
+    pcnt_unit_get_count(s_pcnt_left,  &l);
+    pcnt_unit_get_count(s_pcnt_right, &r);
+    pcnt_unit_clear_count(s_pcnt_left);
+    pcnt_unit_clear_count(s_pcnt_right);
     if (d_left)  *d_left  = (int32_t)l;
     if (d_right) *d_right = (int32_t)r;
     return 0;
