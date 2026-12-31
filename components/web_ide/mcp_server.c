@@ -139,7 +139,7 @@ static void stream_enabled_tools_json(httpd_req_t *req) {
     httpd_resp_send_chunk(req, "[", 1);
     bool first = true;
     int max_n = mcp_reg_count();
-    char item[280];
+    char item[384];
     char esc_desc[140];
     for (int i = 0; i < max_n; i++) {
         const mcp_tool_entry_t *t = mcp_reg_get(i);
